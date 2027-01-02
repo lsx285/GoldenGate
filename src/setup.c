@@ -35,25 +35,43 @@ static void copy_tree(const wchar_t *from, const wchar_t *to)
     FindClose(h);
 }
 
-static void write_text(const wchar_t *root, const wchar_t *file, const char *text)
+static void write_file(const wchar_t *root, const wchar_t *file, const void *data, size_t n)
 {
     wchar_t path[MAX_PATH];
     swprintf(path, countof(path), L"%ls\\%ls", root, file);
     HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD done;
-    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, text, (DWORD)strlen(text), &done, nullptr)) die("cannot write %ls (%lu)", path, GetLastError());
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, data, (DWORD)n, &done, nullptr)) die("cannot write %ls (%lu)", path, GetLastError());
     CloseHandle(h);
 }
 
 static void add_network(const wchar_t *root)
 {
-    write_text(root, L"System\\Library\\LaunchDaemons\\goldengate.network.plist",
+    static const char plist[] =
                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>"
                "<key>Label</key><string>goldengate.network</string>"
                "<key>ProgramArguments</key><array><string>/usr/sbin/scutil</string></array>"
                "<key>StandardInPath</key><string>/private/var/run/goldengate.network</string>"
                "<key>RunAtLoad</key><true/>"
-               "</dict></plist>\n");
+               "</dict></plist>\n";
+    write_file(root, L"System\\Library\\LaunchDaemons\\goldengate.network.plist", plist, sizeof plist - 1);
+}
+
+static void add_audio(const wchar_t *root)
+{
+    static const char info[] = {
+#embed "../guest/audio.plist"
+    }, code[] = {
+#embed "../guest/audio.driver"
+    };
+    static const wchar_t *const dirs[] = {L"", L"\\Contents", L"\\Contents\\MacOS"};
+    wchar_t path[1024];
+    for (u32 i = 0; i < countof(dirs); i++) {
+        swprintf(path, countof(path), L"%ls\\Library\\Audio\\Plug-Ins\\HAL\\GoldenGate.driver%ls", root, dirs[i]);
+        CreateDirectoryW(path, nullptr);
+    }
+    write_file(root, L"Library\\Audio\\Plug-Ins\\HAL\\GoldenGate.driver\\Contents\\Info.plist", info, sizeof info);
+    write_file(root, L"Library\\Audio\\Plug-Ins\\HAL\\GoldenGate.driver\\Contents\\MacOS\\GoldenGate", code, sizeof code);
 }
 
 static void switch_off(const wchar_t *root, const wchar_t *file)
@@ -107,8 +125,8 @@ static void choose_services(const wchar_t *root)
         L"usr\\libexec\\applekeystored", L"usr\\libexec\\init_data_protection", L"usr\\libexec\\systemstats_boot", L"usr\\libexec\\rootless-init",
         L"usr\\libexec\\prng_seedctl", L"usr\\libexec\\endpointsecurityd", L"usr\\libexec\\mobile_obliterator",
         L"usr\\libexec\\init_exclavekit", L"usr\\sbin\\BootCacheControl", L"private\\etc\\rc.netboot", L"System\\Library\\CoreServices\\rc.trampoline",
-        L"System\\Library\\PrivateFrameworks\\MobileAccessoryUpdater.framework\\Support\\auearlyboot", L"System\\Library\\xpc\\launchd.plist", L"System\\Library\\xpc\\launchd.plist.sig", L"System\\Library\\Audio\\Plug-Ins\\HAL",
-        L"Library\\Audio\\Plug-Ins\\HAL\\ParrotAudioPlugin.driver"};
+        L"System\\Library\\PrivateFrameworks\\MobileAccessoryUpdater.framework\\Support\\auearlyboot", L"System\\Library\\xpc\\launchd.plist", L"System\\Library\\xpc\\launchd.plist.sig",
+        L"System\\Library\\Templates\\Data\\Library\\Audio\\Plug-Ins\\HAL\\ParrotAudioPlugin.driver"};
     static const wchar_t *const idle[] = {L"dirs_cleaner", L"cc_fips_test"};
     static const char off[] = {
 #embed "../guest/off.txt" suffix(, 0)
@@ -133,6 +151,7 @@ void setup(const wchar_t *dir)
     GetFullPathNameW(dir, MAX_PATH, root, nullptr);
     swprintf(from, countof(from), L"\\\\?\\%ls\\System\\Library\\Templates\\Data", root);
     swprintf(path, countof(path), L"\\\\?\\%ls", root);
+    choose_services(root);
     copy_tree(from, path);
     for (u32 i = 0; i < countof(extra); i++) {
         swprintf(path, countof(path), L"%ls\\%ls", root, extra[i]);
@@ -148,6 +167,6 @@ void setup(const wchar_t *dir)
     } while (FindNextFileW(h, &d));
     FindClose(h);
     add_network(root);
-    choose_services(root);
+    add_audio(root);
     cache_prepare(root);
 }

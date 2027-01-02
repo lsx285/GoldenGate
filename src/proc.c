@@ -696,10 +696,14 @@ Ret bsd_call(Cpu *c, u32 n, const u64 *a)
     }
     case 372: return ok(self->tid);
     case 381: {
-        constexpr u32 CONTAINER_PATH = 4, ISSUE = 5, QUARANTINE_PATH = 0x50, QUARANTINE_FD = 0x52, QUARANTINE_MOUNT = 0x58;
+        constexpr u32 REQUIREMENT = 0x66, CONTAINER_PATH = 4, ISSUE = 5, QUARANTINE_PATH = 0x50, QUARANTINE_FD = 0x52, QUARANTINE_MOUNT = 0x58;
         const char *policy = (const char *)a[0];
         if (!strcmp(policy, "AMFI") && a[1] == 0x5A) {
             *(u64 *)((u64 *)a[2])[1] = 0x1FF;
+            return ok(0);
+        }
+        if (!strcmp(policy, "AMFI") && a[1] == REQUIREMENT) {
+            *(u32 *)((u64 *)a[2])[6] = 0;
             return ok(0);
         }
         if (!strcmp(policy, "Sandbox") && a[1] == CONTAINER_PATH) return fail(ENOENT);
