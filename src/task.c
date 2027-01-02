@@ -1018,7 +1018,7 @@ static void print_carrier(const Port *p)
             for (Msg *m = q->head; m; m = m->next) {
                 if ((m->remote == p || m->local == p)) printf("        reply right in a message to port %p of %u %s, %u queued\n", q, t->pid, strrchr(t->path, '/') + 1, q->count);
                 for (u32 k = 0; k < m->ndesc; k++)
-                    if (m->desc[k].port == p) printf("        carried by a message to port %p of %u %s, %u queued, %s, %s%s\n", q, t->pid, strrchr(t->path, '/') + 1, q->count, q->sets ? "in a set" : "no set", q->notes ? "watched" : "not watched", q->notes && q->notes->off ? " but off" : "");
+                    if (m->desc[k].port == p) printf("        carried by a message to port %x of %u %s, %u queued, %s, %s%s\n", name_of(t, &t->names[i]), t->pid, strrchr(t->path, '/') + 1, q->count, q->sets ? "in a set" : "no set", q->notes ? "watched" : "not watched", q->notes && q->notes->off ? " but off" : "");
             }
         }
 }

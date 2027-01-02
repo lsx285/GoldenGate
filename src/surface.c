@@ -394,8 +394,9 @@ static void bulk(State *t, const u8 *from, u32 mask)
     t->values = (t->values | 1) + 2;
 }
 
-static u32 method(Client *c, u32 id, const u64 *scalar, u32 ns, const u8 *in, u64 n, u8 *out, u64 *room, u64 *result, u32 *nresult)
+static u32 method(void *object, u32 id, const u64 *scalar, u32 ns, const u8 *in, u64 n, u8 *out, u64 *room, u64 *result, u32 *nresult)
 {
+    Client *c = object;
     u64 want = *room;
     *room = 0;
     u32 which = ns ? (u32)scalar[0] : n >= 4 ? rd32(in) : 0;
@@ -476,7 +477,7 @@ static u32 method(Client *c, u32 id, const u64 *scalar, u32 ns, const u8 *in, u6
     return UNSUPPORTED;
 }
 
-u32 surface_call(Call *c, Port *p)
+u32 method_call(Call *c, Method *method, void *object)
 {
     u64 scalar[16] = {}, result[16] = {};
     u32 id = arg32(c, 0), ns = arg32(c, 4), at = 8 + ns * 8, n = arg32(c, at), nresult = 0;
@@ -489,7 +490,7 @@ u32 surface_call(Call *c, Port *p)
     if (room_in > 4096) return BAD_ARGUMENT;
     u8 *out = far_out ? (u8 *)far_out : c->out + 4;
     u64 got = far_out ? room : room_in;
-    u32 err = method((Client *)p->object, id, scalar, ns, far_in ? (const u8 *)far_in : in, far_in ? size : n, out, &got, result, &nresult);
+    u32 err = method(object, id, scalar, ns, far_in ? (const u8 *)far_in : in, far_in ? size : n, out, &got, result, &nresult);
     if (err) return err;
     put32(c, far_out ? 0 : (u32)got);
     if (!far_out) c->out += (got + 3) & ~3u;
@@ -498,6 +499,8 @@ u32 surface_call(Call *c, Port *p)
     put64(c, far_out ? got : 0);
     return 0;
 }
+
+u32 surface_call(Call *c, Port *p) { return method_call(c, method, (void *)p->object); }
 
 static void present(const Surface *s)
 {

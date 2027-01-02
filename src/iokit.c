@@ -4,7 +4,7 @@ enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = 
 enum : u32 { DICTIONARY = 1, ARRAY, SET, NUMBER, SYMBOL = 8, CHARS, DATA, FLAG, END = 0x80000000 };
 enum { RECURSIVE = 1, PARENTS = 2 };
 #define ENTRY 0x100000100
-enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, DISK, SYSTEM_VOLUME, BOOT_VOLUME, POINTER, KEYBOARD, NODES };
+enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, DISK, SYSTEM_VOLUME, BOOT_VOLUME, POINTER, KEYBOARD, KEYSTORE, NODES };
 
 typedef struct Property {
     const char *name;
@@ -148,6 +148,7 @@ static const struct {
         STR("HIDPointerAccelerationType", "HIDMouseAcceleration"), STR("HIDScrollAccelerationType", "HIDMouseScrollAcceleration"), LONG("HIDPointerResolution", 400 << 16), LONG("HIDScrollResolution", 9 << 16),
     }},
     [KEYBOARD] = {"GoldenGateKeyboard", "IOHIDEventDriver:IOHIDEventService:IOService:IORegistryEntry:OSObject", PLATFORM, false, {HID_SERVICE(1, 6, "GoldenGate Keyboard")}},
+    [KEYSTORE] = {"AppleKeyStore", "AppleKeyStore:IOService:IORegistryEntry:OSObject", RESOURCES},
 };
 static_assert(NODES <= countof(K->io_node));
 
@@ -562,6 +563,7 @@ u32 iokit_call(Call *c, Port *p, u32 id)
     if (p->kind == PORT_IOCONNECT && p->object == HID) return hid_call(c, id);
     if (p->kind == PORT_IOCONNECT && (p->object == POINTER || p->object == KEYBOARD)) return hid_device(c, (u32)p->object - POINTER, id);
     if (id == 2865 && p->kind == PORT_SURFACES) return surface_call(c, p);
+    if (id == 2865 && p->kind == PORT_IOCONNECT && p->object == KEYSTORE) return method_call(c, key_store, nullptr);
     if (id == 2865) tracef("[%u] IOKit %s method %u\n", task->pid, NODE[p->object].name, arg32(c, 0));
     return id == 2865 ? UNSUPPORTED : MIG_BAD_ID;
 }

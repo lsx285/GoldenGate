@@ -115,7 +115,7 @@ struct Task {
     u32 suspends;
     Action act[33];
     u32 sigpend, umask, io_policy[IO_POLICIES];
-    bool dying, stopped, traced, client, watched, sigexc;
+    bool dying, stopped, traced, client, watched, sigexc, boxed;
     Fd *fds;
     u32 nfds;
     HANDLE log;
@@ -128,7 +128,7 @@ struct Task {
     u8 *args;
     u32 args_size;
     u64 cpu_time, child_time;
-    char path[1024], cwd[1024], login[32];
+    char path[1024], cwd[1024], container[1024], login[32];
 };
 
 enum { WORK_NONE, WORK_PLAIN, WORK_EVENTS, WORK_LOOP, WORK_EXIT };

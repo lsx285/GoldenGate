@@ -41,5 +41,8 @@ u32 task_handlers(Call *c, Task *t, bool get, bool set);
 u32 iokit_call(Call *c, Port *p, u32 id);
 u32 hid_device(Call *c, u32 device, u32 id);
 u64 hid_entry(u32 device);
+typedef u32 Method(void *object, u32 id, const u64 *scalar, u32 ns, const u8 *in, u64 n, u8 *out, u64 *room, u64 *result, u32 *nresult);
+u32 method_call(Call *c, Method *method, void *object);
+Method key_store;
 Port *surface_connect(void);
 u32 surface_call(Call *c, Port *p);

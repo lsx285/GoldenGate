@@ -112,7 +112,6 @@ com.apple.remoted
 com.apple.retimerd
 com.apple.seld
 com.apple.signpost.signpost_reporter
-com.apple.softwareupdated
 com.apple.mobile.softwareupdated
 com.apple.mobile.NRDUpdated
 com.apple.spindump

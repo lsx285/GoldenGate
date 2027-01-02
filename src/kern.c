@@ -320,6 +320,8 @@ Task *task_new(Task *parent)
         t->cred = parent->cred;
         t->log = parent->log;
         t->traced = parent->traced;
+        t->boxed = parent->boxed;
+        strcpy(t->container, parent->container);
         strcpy(t->cwd, parent == task ? work_dir() : parent->cwd);
         memcpy(t->login, parent->login, sizeof t->login);
         set_port(&t->special[4], parent->special[4]);
