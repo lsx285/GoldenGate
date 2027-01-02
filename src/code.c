@@ -13,7 +13,6 @@ enum : u64 {
     RETURNS = 256 << 10, GRAIN = 1 << 16, MAX_UNITS = 1 << 21, MAX_MARKS = 1 << 26, MAX_LINKS = 1 << 24,
     WINDOW = 32 << 20, TABLES = TABLE_END + (TABLE_END >> 11), OWN_SIZE = CODE_SIZE - SHARED_SIZE,
     UNITS_AT = GRAIN, MARKS_AT = UNITS_AT + MAX_UNITS * sizeof(Unit), LINKS_AT = MARKS_AT + MAX_MARKS * 4, META = LINKS_AT + MAX_LINKS * sizeof(Jump),
-    CACHES_LO = 0x180000000,
 };
 
 typedef struct {
@@ -175,7 +174,7 @@ static void leave_common(void)
 
 void jit_changed(u64 from, u64 to)
 {
-    if (to > CACHES_LO && from < ARENA_ANY) changed = true;
+    if (to > CACHE_LO && from < ARENA_ANY) changed = true;
 }
 
 bool jit_tagged(u64 pc) { return tagged[pc >> 11] >> (pc >> 8 & 7) & 1; }
@@ -193,7 +192,7 @@ u8 *jit_find(u64 pc)
         hi = min(hi, pc + UNIT * 8);
         vm_touch((void *)lo, hi - lo);
     }
-    bool join = !changed && r.kind == R_FILE && pc >= CACHES_LO && pc < ARENA_ANY;
+    bool join = !changed && r.kind == R_FILE && pc >= CACHE_LO && pc < ARENA_ANY;
     if (r.absent) vm_fault(pc, false);
     if (join) vm_touch((void *)cache_base, sizeof(u64) * 32);
     AcquireSRWLockExclusive(&lock);
