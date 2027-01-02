@@ -115,7 +115,7 @@ struct Task {
     u32 suspends;
     Action act[33];
     u32 sigpend, umask, io_policy[IO_POLICIES];
-    bool dying, stopped, traced, client, watched, sigexc, boxed;
+    bool dying, stopped, traced, client, watched, sigexc, boxed, background;
     Fd *fds;
     u32 nfds;
     HANDLE log;

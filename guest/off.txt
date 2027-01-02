@@ -154,7 +154,6 @@ com.apple.metadata.mds.spindump
 com.apple.backupd
 com.apple.backupd-helper
 com.apple.bootps
-com.apple.InstallerProgress
 com.apple.InstallerDiagnostics.installerdiagd
 com.apple.InstallerDiagnostics.installerdiagwatcher
 com.apple.spindump_agent

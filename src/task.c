@@ -5,7 +5,7 @@
 
 NTSYSAPI NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 
-enum { READY = 6, OPEN_ACT = 0, CLOSE_ACT, DUP_ACT, INHERIT_ACT, PORT_ACT, CHDIR_ACT, FCHDIR_ACT, HIDDEN = FDS - 64, SETPGROUP = 2, SETSIGDEF = 4, SETSIGMASK = 8, SETEXEC = 0x40, SUSPENDED = 0x80, SETSID = 0x400, CLOEXEC_DEFAULT = 0x4000 };
+enum { READY = 6, OPEN_ACT = 0, CLOSE_ACT, DUP_ACT, INHERIT_ACT, PORT_ACT, CHDIR_ACT, FCHDIR_ACT, HIDDEN = FDS - 64, SETPGROUP = 2, SETSIGDEF = 4, SETSIGMASK = 8, SETEXEC = 0x40, SUSPENDED = 0x80, SETSID = 0x400, TYPE_MASK = 0xF00, DAEMON_BACKGROUND = 0x500, DAEMON_ADAPTIVE = 0x600, CLOEXEC_DEFAULT = 0x4000 };
 
 typedef struct {
     File *f;
@@ -169,6 +169,18 @@ static bool watched(const char *path)
     return *name && at && (at == K->watch || at[-1] == ',') && (!at[n] || at[n] == ',');
 }
 
+static void use_efficiency_cores(void)
+{
+    u8 buf[4096];
+    ULONG n, ids[64], count = 0;
+    if (!GetSystemCpuSetInformation((SYSTEM_CPU_SET_INFORMATION *)buf, sizeof buf, &n, GetCurrentProcess(), 0)) return;
+    for (const u8 *p = buf; p < buf + n && count < countof(ids); p += ((const SYSTEM_CPU_SET_INFORMATION *)p)->Size) {
+        const SYSTEM_CPU_SET_INFORMATION *s = (const SYSTEM_CPU_SET_INFORMATION *)p;
+        if (!s->CpuSet.EfficiencyClass) ids[count++] = s->CpuSet.Id;
+    }
+    SetProcessDefaultCpuSets(GetCurrentProcess(), ids, count);
+}
+
 static void begin(Job *j)
 {
     static Cpu c;
@@ -183,6 +195,7 @@ static void begin(Job *j)
     thread_drop(host);
     task->traced |= watched(j->path);
     unlock();
+    if (task->background) use_efficiency_cores();
     adopt_log();
     vfs_forget_all();
     for (u32 i = 0; i < j->nfiles; i++) fd_put(j->files[i].fd, file_import(j->files[i].f), j->files[i].cloexec);
@@ -404,6 +417,8 @@ static i32 start(const char *file, char *const *argv, char *const *envp, const u
     if (flags & SETSIGMASK) j->thread.sigmask = rd32(attr + 8);
     if (flags & SETPGROUP) t->pgid = rd32(attr + 12) ? rd32(attr + 12) : t->pid;
     if (flags & SETSID) t->pgid = t->sid = t->pid;
+    u32 type = attr ? rd32(attr + 36) & TYPE_MASK : 0;
+    t->background = type ? type == DAEMON_BACKGROUND || type == DAEMON_ADAPTIVE : exec && task->background;
     if (flags & SUSPENDED) t->stopped = true;
     if (desc && desc[3]) {
         j->acts_size = (u32)desc[2];
