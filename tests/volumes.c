@@ -3,6 +3,7 @@
 #include <sys/fsgetpath.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void show(const struct statfs *f)
 {
