@@ -44,8 +44,22 @@ static void ids(const char *path)
     }
 }
 
+static void abilities(const char *path)
+{
+    struct { uint32_t length; vol_capabilities_attr_t can; vol_attributes_attr_t has; } __attribute__((packed)) got;
+    struct attrlist want = {ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES};
+    if (getattrlist(path, &want, &got, sizeof got, 0)) return perror(path);
+    printf("%s: abilities %08x %08x valid %08x %08x attributes %x %x %x %x %x native %x %x %x %x %x\n", path, got.can.capabilities[0], got.can.capabilities[1],
+           got.can.valid[0], got.can.valid[1], got.has.validattr.commonattr, got.has.validattr.volattr, got.has.validattr.dirattr, got.has.validattr.fileattr,
+           got.has.validattr.forkattr, got.has.nativeattr.commonattr, got.has.nativeattr.volattr, got.has.nativeattr.dirattr, got.has.nativeattr.fileattr,
+           got.has.nativeattr.forkattr);
+}
+
 int main(void)
 {
+    abilities("/");
+    abilities("/System/Volumes/Data");
+    abilities("/System/Volumes/Preboot");
     static const char *const paths[] = {"/", "/System", "/System/Volumes", "/System/Volumes/Data", "/System/Volumes/Data/Users", "/System/Volumes/Data/System", "/Users", "/private", "/private/var/db",
         "/Applications", "/Library", "/usr", "/usr/local", "/System/Library/Caches", "/System/Volumes/Preboot", "/Volumes", "/dev"};
     struct statfs *all;
