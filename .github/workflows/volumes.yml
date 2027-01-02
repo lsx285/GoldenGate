@@ -10,6 +10,7 @@ jobs:
       - run: |
           clang -std=c23 -Wall -o volumes tests/volumes.c && ./volumes
           mount
+          ioreg -i -w0 | grep -o "+-o .*<class [^,]*" | grep "APFS\|IOMedia" | sort -u
           ls -la /System/Volumes /System/Volumes/Data
           diskutil apfs list
           diskutil info /
