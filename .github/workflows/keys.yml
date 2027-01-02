@@ -1,0 +1,16 @@
+name: Keys
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  keys:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          clang -std=c23 -Wall -framework IOKit -framework CoreFoundation -o keys tests/keys.c
+          sudo ./keys 2>&1
+          dscl . -read /Users/runner AuthenticationAuthority | cut -c1-200
+          sysadminctl -secureTokenStatus runner
+          diskutil apfs listUsers / || true
+          fdesetup status
