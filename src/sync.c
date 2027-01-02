@@ -428,12 +428,21 @@ static Ret address_wait(u32 op, u64 at, u64 value, u64 deadline)
 {
     bool wide = (op & 0xFF) >= 4;
     const void *chan = channel_of(op, at);
-    (void)*(volatile u32 *)at;
+    volatile long *count = waiting(chan);
+    for (u64 end = __rdtsc() + self->spin; wide ? *(volatile u64 *)at == value : *(volatile u32 *)at == (u32)value;) {
+        if (__rdtsc() >= end) goto sleep;
+        _umonitor((void *)at);
+        if (wide ? *(volatile u64 *)at == value : *(volatile u32 *)at == (u32)value) _umwait(1, end);
+    }
+    if (!*count) return ok(0);
+sleep:
+    _InterlockedIncrement(count);
     lock();
     i32 err = 0;
     if (wide ? *(volatile u64 *)at == value : *(volatile u32 *)at == (u32)value) err = sleep_on(chan, deadline);
     u32 left = sleepers(chan);
     unlock();
+    _InterlockedDecrement(count);
     if (!err) return ok(left);
     return op & 0x1000000 ? ok((u64)-(i64)err) : fail(err);
 }
@@ -441,8 +450,10 @@ static Ret address_wait(u32 op, u64 at, u64 value, u64 deadline)
 static Ret address_wake(u32 op, u64 at, u32 port)
 {
     const void *chan = channel_of(op, at);
-    lock();
     bool any = true;
+    _mm_mfence();
+    if (!*waiting(chan)) return op & 0x1000000 ? ok((u64)-ENOENT) : fail(ENOENT);
+    lock();
     Entry *e = op & 0x200 ? entry_of(task, port) : nullptr;
     if (op & 0x200) any = e && e->port->kind == PORT_THREAD && wake_thread((Thread *)e->port->object, chan);
     else if (op & 0x100) any = wake_all(chan);

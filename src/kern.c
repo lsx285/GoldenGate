@@ -77,7 +77,9 @@ void kfree(void *p, u64 size)
     K->free[c] = p;
 }
 
-static Thread **channel(const void *chan) { return &K->chan[((u64)chan >> 4) * 0x9E3779B97F4A7C15 >> 54]; }
+static u64 bucket(const void *chan) { return ((u64)chan >> 4) * 0x9E3779B97F4A7C15 >> 54; }
+static Thread **channel(const void *chan) { return &K->chan[bucket(chan)]; }
+volatile long *waiting(const void *chan) { return &K->waiting[bucket(chan)]; }
 
 static void unchain(Thread *t)
 {

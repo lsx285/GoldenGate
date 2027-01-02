@@ -2,7 +2,7 @@
 
 enum {
     OVERCOMMIT = 0x10000, REUSE = 0x20000, NEWSPI = 0x40000, EVENTS = 0x80000, MANAGER = 0x100000, TSD_SET = 0x200000, WORKLOOP = 0x400000, COOPERATIVE = 0x1000000, QOS = 0x4000,
-    MANAGER_NOTE = 0x02000000, GUARD = PAGE, STACK = 512 << 10, OFFSET = 12 << 10, LIST = 16 * 72, MAX_WORKERS = 512, EXIT_EVENTS = -1,
+    MANAGER_NOTE = 0x02000000, GUARD = PAGE, STACK = 512 << 10, OFFSET = 12 << 10, LIST = 16 * 72, MAX_WORKERS = 512, HOT_TIME = 400000, EXIT_EVENTS = -1,
 };
 
 static Ret ok(u64 v) { return (Ret){.v0 = v}; }
@@ -30,6 +30,13 @@ static u32 note_qos(const Kq *q)
     return 4;
 }
 
+static bool take(u32 *jobs)
+{
+    for (u32 v; (v = *(volatile u32 *)jobs);)
+        if ((u32)_InterlockedCompareExchange((volatile long *)jobs, (long)(v - 1), (long)v) == v) return true;
+    return false;
+}
+
 static bool assign(Task *t, Thread *h, bool commit)
 {
     Pool *p = &t->pool;
@@ -43,8 +50,15 @@ static bool assign(Task *t, Thread *h, bool commit)
         return true;
     }
     Kq *best = nullptr;
-    for (q = p->loops; q; q = q->next)
-        if (q->head && !q->servicer && !q->owner && (!best || q->qos > best->qos)) best = q;
+    for (Kq **at = &p->ready; (q = *at);) {
+        if (!q->head) {
+            q->listed = false;
+            *at = q->ready_next;
+            continue;
+        }
+        if (!q->servicer && !q->owner && (!best || q->qos > best->qos)) best = q;
+        at = &q->ready_next;
+    }
     u32 room = p->nactive < cpus(), qos = 0;
     for (u32 i = 7; i && !qos; i--)
         if (p->plain[1][i] || (room && (p->plain[0][i] || p->coop[i]))) qos = i;
@@ -59,6 +73,8 @@ static bool assign(Task *t, Thread *h, bool commit)
     }
     if (!qos) return false;
     if (!commit) return true;
+    bool plain = !p->plain[1][qos] && take(&p->plain[0][qos]);
+    if (!p->plain[1][qos] && !plain && !p->coop[qos]) return assign(t, h, true);
     h->work = WORK_PLAIN;
     h->loop = nullptr;
     h->work_flags = NEWSPI | QOS | qos;
@@ -67,11 +83,69 @@ static bool assign(Task *t, Thread *h, bool commit)
         h->work_flags |= OVERCOMMIT;
         return true;
     }
-    if (p->plain[0][qos]) p->plain[0][qos]--;
-    else p->coop[qos]--, h->work_flags |= COOPERATIVE;
+    if (!plain) p->coop[qos]--, h->work_flags |= COOPERATIVE;
     h->active = true;
     p->nactive++;
     return true;
+}
+
+typedef union {
+    i64 all;
+    struct {
+        u16 jobs, qos, spinning, recalled;
+    };
+} Hot;
+
+static bool recall(Pool *p)
+{
+    for (Hot v = {p->hot}, to;; v.all = p->hot) {
+        if (v.spinning <= v.jobs + v.recalled) return false;
+        to = v;
+        to.recalled++;
+        if (_InterlockedCompareExchange64(&p->hot, to.all, v.all) == v.all) return true;
+    }
+}
+
+static u32 offer(Pool *p, u32 n, u32 qos)
+{
+    for (Hot v = {p->hot}, to;; v.all = p->hot) {
+        u32 room = v.spinning - v.jobs - v.recalled, take = min(n, room);
+        if (!take || (v.jobs && v.qos != qos)) return 0;
+        to = v;
+        to.jobs += take, to.qos = (u16)qos;
+        if (_InterlockedCompareExchange64(&p->hot, to.all, v.all) == v.all) return take;
+    }
+}
+
+static bool claim(Thread *h)
+{
+    Pool *p = &h->task->pool;
+    if (p->behind) return false;
+    for (u32 i = 7; i; i--) {
+        if (p->plain[1][i] | p->coop[i]) return false;
+        if (!take(&p->plain[0][i])) continue;
+        h->work_flags = NEWSPI | QOS | i;
+        return true;
+    }
+    Hot v, to = {.spinning = 1};
+    _InterlockedExchangeAdd64(&p->hot, to.all);
+    for (u64 end = __rdtsc() + HOT_TIME;;) {
+        bool late = __rdtsc() >= end;
+        v.all = p->hot;
+        if (!v.jobs && !v.recalled && !late) {
+            _umonitor((void *)&p->hot);
+            if (p->hot == v.all) _umwait(1, end);
+            continue;
+        }
+        to = v;
+        to.spinning--;
+        if (v.recalled) to.recalled--;
+        else if (v.jobs) to.jobs--;
+        if (_InterlockedCompareExchange64(&p->hot, to.all, v.all) != v.all) continue;
+        if (v.recalled || !v.jobs) return false;
+        h->work_flags = NEWSPI | QOS | v.qos;
+        return true;
+    }
 }
 
 void pool_kick(Task *t)
@@ -81,14 +155,19 @@ void pool_kick(Task *t)
     while (!p->waking && assign(t, nullptr, false)) {
         Thread *h = p->idle;
         if (!h) {
-            if (!p->creating && p->nthreads < MAX_WORKERS) {
+            p->behind = true;
+            if (!recall(p) && !p->creating && p->nthreads < MAX_WORKERS) {
                 p->creating = 1;
                 wake_all(&t->control);
             }
             return;
         }
         p->idle = h->idle_next;
-        assign(t, h, true);
+        if (!assign(t, h, true)) {
+            h->idle_next = p->idle;
+            p->idle = h;
+            return;
+        }
         p->waking = h;
         wake_all(h);
     }
@@ -114,7 +193,7 @@ void pool_exit(Thread *h)
     if (*p) *p = h->idle_next;
     finish(h);
     if (h->task->pool.waking == h) h->task->pool.waking = nullptr;
-    h->task->pool.nthreads--;
+    if (!--h->task->pool.nthreads) h->task->pool.hot = 0;
     h->stack = 0;
 }
 
@@ -155,6 +234,7 @@ static void park(Cpu *c)
     Pool *p = &h->task->pool;
     for (;;) {
         finish(h);
+        p->behind = false;
         if (!assign(h->task, h, true)) {
             h->idle_next = p->idle;
             p->idle = h;
@@ -258,17 +338,30 @@ Ret pool_call(Cpu *c, u32 n, const u64 *a, bool *known)
     }
     Pool *p = &task->pool;
     switch (a[0]) {
-    case 0x4: return back_to_pool(c, 0, 0);
+    case 0x4:
+        if (self->work == WORK_PLAIN && self->active && claim(self)) {
+            enter(c, self, 0);
+            return (Ret){.err = -1};
+        }
+        return back_to_pool(c, 0, 0);
     case 0x40: case 0x100: return back_to_pool(c, a[1], (u32)a[2]);
     case 0x10: case 0x80: case 0x400: return ok(0);
-    case 0x20: case 0x30:
+    case 0x20: case 0x30: {
+        u32 want = (u32)a[2];
+        u32 qos = qos_of(a[3]);
+        if (!(a[3] & 0x88000000)) {
+            if (!(want -= offer(p, want, qos))) return ok(0);
+            _InterlockedExchangeAdd((volatile long *)&p->plain[0][qos], (long)want);
+            if (p->open && p->nactive >= cpus()) return ok(0);
+        }
         lock();
-        if (a[3] & 0x08000000) p->coop[qos_of(a[3])] += (u32)a[2];
-        else p->plain[a[3] >> 31 & 1][qos_of(a[3])] += (u32)a[2];
+        if (a[3] & 0x08000000) p->coop[qos] += want;
+        else if (a[3] & 0x80000000) p->plain[1][qos] += want;
         p->open = true;
         pool_kick(task);
         unlock();
         return ok(0);
+    }
     case 0x200: return ok(p->nactive > cpus());
     }
     return fail(EINVAL);

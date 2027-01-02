@@ -42,6 +42,11 @@ static void activate(Note *n)
         notes_fire(q->watchers, 0);
         poll_wake();
     } else {
+        if (q->kind == KQ_LOOP && !q->listed) {
+            q->listed = true;
+            q->ready_next = q->task->pool.ready;
+            q->task->pool.ready = q;
+        }
         pool_kick(q->task);
     }
 }

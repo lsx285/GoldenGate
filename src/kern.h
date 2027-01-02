@@ -86,8 +86,11 @@ typedef struct {
 typedef struct {
     u32 plain[2][8], coop[8], nthreads, nactive, creating;
     Thread *idle, *waking;
-    Kq *kq, *loops, *ready, *ready_tail;
-    bool open, manager;
+    Kq *kq, *loops, *ready;
+    bool open, behind;
+    u8 before[64];
+    volatile i64 hot;
+    u8 after[56];
 } Pool;
 
 enum { TASK_LIVE, TASK_ZOMBIE, TASK_GONE };
@@ -201,6 +204,7 @@ typedef struct {
     u64 magic, used, committed;
     void *free[40];
     Thread *chan[CHANNELS];
+    volatile long waiting[CHANNELS];
     Task *tasks;
     Task *kernel, *init, *console;
     Host *idle;
@@ -287,6 +291,7 @@ void iterator_free(Port *p);
 i32 sleep_on(const void *chan, u64 deadline);
 bool wake_all(const void *chan);
 u32 sleepers(const void *chan);
+volatile long *waiting(const void *chan);
 bool wake_thread(Thread *t, const void *chan);
 bool wake_one(const void *chan);
 Thread *thread_new(Task *t);
