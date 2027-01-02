@@ -1,10 +1,10 @@
 #include "mig.h"
 
-enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = (i32)0xE00002C2, UNSUPPORTED = (i32)0xE00002C7, NOT_PRIVILEGED = (i32)0xE00002C1 };
+enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = (i32)0xE00002C2, UNSUPPORTED = (i32)0xE00002C7, NOT_PRIVILEGED = (i32)0xE00002C1, NO_MEMORY = (i32)0xE00002BD };
 enum : u32 { DICTIONARY = 1, ARRAY, SET, NUMBER, SYMBOL = 8, CHARS, DATA, FLAG, END = 0x80000000 };
 enum { RECURSIVE = 1, PARENTS = 2 };
 #define ENTRY 0x100000100
-enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, WHOLE, PARTITIONS, STORE, SCHEME, DISK, CONTAINER, SYSTEM_VOLUME, BOOT_VOLUME, USER_VOLUME, POINTER, KEYBOARD, KEYSTORE, LIFS, NODES };
+enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, MANIFEST, DEFAULTS, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, WHOLE, PARTITIONS, STORE, SCHEME, DISK, CONTAINER, SYSTEM_VOLUME, BOOT_VOLUME, USER_VOLUME, POINTER, KEYBOARD, KEYSTORE, LIFS, BLUETOOTH, NODES };
 
 typedef struct Property {
     const char *name;
@@ -98,6 +98,21 @@ static const struct {
         CELL("display-scale", 2),
         BYTES("crypto-hash-method", "sha2-384"),
     }},
+    [MANIFEST] = {"manifest-properties", "IOService:IORegistryEntry:OSObject", CHOSEN, true, {
+        {"augs", DATA, 8, (const char *)&(const u64){1}},
+        BYTES("name", "manifest-properties"),
+    }},
+    [DEFAULTS] = {"defaults", "IOPlatformDevice:IOService:IORegistryEntry:OSObject", PLATFORM, true, {
+        CELL("vmm-present", 1),
+        CELL("has-xart", 1),
+        {"no-effaceable-storage", DATA, 0, ""},
+        {"ean-storage-present", DATA, 0, ""},
+        CELL("kern.vm_compressor", 4),
+        CELL("sleep-disabled", 1),
+        BYTES("name", "defaults"),
+        CELL("force-sep-nonce", 1),
+        CELL("avp-encryption-version", 0),
+    }},
     [PRODUCT] = {"product", "IOPlatformDevice:IOService:IORegistryEntry:OSObject", PLATFORM, true, {
         BYTES("product-name", "Apple Virtual Machine 1"),
         BYTES("product-description", "virtual machine for ARM-v8.4 with Apple Silicon extensions"),
@@ -171,6 +186,14 @@ static const struct {
     [KEYBOARD] = {"GoldenGateKeyboard", "IOHIDEventDriver:IOHIDEventService:IOService:IORegistryEntry:OSObject", PLATFORM, false, {HID_SERVICE(1, 6, "GoldenGate Keyboard")}},
     [KEYSTORE] = {"AppleKeyStore", "AppleKeyStore:IOService:IORegistryEntry:OSObject", RESOURCES},
     [LIFS] = {"com_apple_filesystems_lifs", "com_apple_filesystems_lifs:IOService:IORegistryEntry:OSObject", RESOURCES, false, {STR("IOUserClientClass", "AppleLIFSUserClient")}},
+    [BLUETOOTH] = {"IOBluetoothHCIController", "IOBluetoothHCIController:IOService:IORegistryEntry:OSObject", RESOURCES, false, {
+        STR("IOClass", "IOBluetoothHCIController"),
+        STR("IOMatchCategory", "IOBluetoothHCIController"),
+        STR("IOProviderClass", "IOResources"),
+        STR("CFBundleIdentifier", "com.apple.iokit.IOBluetoothFamily"),
+        {"BluetoothTransportConnected", FLAG, 1},
+        {"Built-In", FLAG, 1},
+    }},
 };
 static_assert(NODES <= countof(K->io_node));
 
@@ -703,6 +726,23 @@ static u32 container_info(Call *c)
     return reply(c, (u8 *)text, (u8 *)text + n, 0, 0, false);
 }
 
+static u32 map_events(Call *c)
+{
+    u64 at = vm_map(0, PAGE, PROT_R | PROT_W, 0, nullptr, 0, 0, 0);
+    if (!at) return NO_MEMORY;
+    vm_touch((void *)at, PAGE);
+    *(u32 *)at = PAGE - 12;
+    put64(c, at), put64(c, PAGE);
+    return 0;
+}
+
+static u32 bluetooth(void *, u32 id, const u64 *scalar, u32 ns, const u8 *, u64 n, u8 *, u64 *room, u64 *, u32 *nresult)
+{
+    tracef("bluetooth method %u scalars %u (%llx) input %llu output %llu\n", id, ns, ns ? scalar[0] : 0, n, *room);
+    *room = *nresult = 0;
+    return UNSUPPORTED;
+}
+
 static u32 lifs(void *, u32 id, const u64 *, u32, const u8 *, u64, u8 *, u64 *room, u64 *, u32 *nresult)
 {
     enum { SET_DOMAIN = 1 };
@@ -733,6 +773,12 @@ u32 iokit_call(Call *c, Port *p, u32 id)
     if (id == 2865 && p->kind == PORT_SURFACES) return surface_call(c, p);
     if (id == 2865 && p->kind == PORT_IOCONNECT && p->object == KEYSTORE) return method_call(c, key_store, nullptr);
     if (p->kind == PORT_IOCONNECT && p->object == CONTAINER && (id == 2865 || id == 2872)) return id == 2865 ? method_call(c, container, nullptr) : container_info(c);
+    if (p->kind == PORT_IOCONNECT && p->object == BLUETOOTH && id == 2863) return map_events(c);
+    if (p->kind == PORT_IOCONNECT && p->object == BLUETOOTH && id >= 2865 && id <= 2867) {
+        if (id == 2867) return 0;
+        if (id == 2866) c->in += 4 + arg32(c, 0) * 8;
+        return method_call(c, bluetooth, nullptr);
+    }
     if (p->kind == PORT_IOCONNECT && p->object == LIFS && (id == 2865 || id == 2867)) return id == 2865 ? method_call(c, lifs, nullptr) : 0;
     if (id == 2865) tracef("[%u] IOKit %s method %u\n", task->pid, NODE[p->object].name, arg32(c, 0));
     return id == 2865 ? UNSUPPORTED : MIG_BAD_ID;

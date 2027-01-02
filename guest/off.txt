@@ -37,7 +37,6 @@ com.apple.audioanalyticsd
 com.apple.auditd
 com.apple.avbdeviced
 com.apple.biometrickitd
-com.apple.bluetoothd
 com.apple.bluetoothuiservice
 com.apple.bootinstalld
 com.apple.bridgeOSUpdateProxy

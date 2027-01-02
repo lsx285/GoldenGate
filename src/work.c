@@ -136,7 +136,6 @@ static void enter(Cpu *c, Thread *h, u64 errors)
         events = list;
         if (h->loop->servicer == h && h->loop->kind == KQ_POOL) h->loop->servicer = nullptr;
     }
-    h->used = true;
     memset(c->x, 0, sizeof c->x);
     c->x[0] = self_at;
     c->x[1] = h->port;
@@ -175,6 +174,7 @@ static void park(Cpu *c)
         }
         enter(c, h, 0);
         if ((h->work == WORK_EVENTS || h->work == WORK_LOOP) && !c->x[5]) continue;
+        h->used = true;
         pool_kick(h->task);
         return;
     }
