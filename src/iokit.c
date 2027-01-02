@@ -1,6 +1,6 @@
 #include "mig.h"
 
-enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = (i32)0xE00002C2, UNSUPPORTED = (i32)0xE00002C7 };
+enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = (i32)0xE00002C2, UNSUPPORTED = (i32)0xE00002C7, NOT_PRIVILEGED = (i32)0xE00002C1 };
 enum : u32 { DICTIONARY = 1, ARRAY, SET, NUMBER, SYMBOL = 8, CHARS, DATA, FLAG, END = 0x80000000 };
 enum { RECURSIVE = 1, PARENTS = 2 };
 #define ENTRY 0x100000100
@@ -571,9 +571,80 @@ static const struct {
     u32 role;
 } SLICES[] = {{"disk1s1", 1}, {"disk1s2", 16}, {}, {}, {"disk1s5", 64}};
 
+typedef struct {
+    u32 slice, size;
+    u8 id[16], data[512];
+} Record;
+
+enum { MAX_RECORDS = 32 };
+
+static u32 records_load(Record *r)
+{
+    i32 err;
+    DWORD got = 0;
+    HANDLE h = vfs_open("/private/var/db/unlock.records", GENERIC_READ | SYNCHRONIZE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, 0, &err);
+    if (!h) return 0;
+    bool read = ReadFile(h, r, MAX_RECORDS * sizeof *r, &got, nullptr);
+    NtClose(h);
+    return read ? got / sizeof *r : 0;
+}
+
+static u32 records_save(Record *r, u32 n)
+{
+    i32 err;
+    DWORD put;
+    HANDLE h = vfs_open("/private/var/db/unlock.records", GENERIC_WRITE | SYNCHRONIZE, FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, S_REG | 0600, &err);
+    if (!h) return 0xC000 | err;
+    bool written = WriteFile(h, r, n * sizeof *r, &put, nullptr);
+    NtClose(h);
+    return written ? 0 : 0xC000 | EIO;
+}
+
+static u32 unlock_record(u32 id, u32 slice, const u8 *in, u64 n, u8 *out, u64 want, u64 *room)
+{
+    enum { GET = 13, LIST, SET = 16, REMOVE, COUNT = 55, KEY = 3, NO_ENTRY = 0xC000 | ENOENT };
+    if (task->cred.euid && id != LIST && id != COUNT) return NOT_PRIVILEGED;
+    if ((id == SET && n < 0x48) || ((id == GET || id == REMOVE) && n < 0x18)) return BAD_ARGUMENT;
+    static Record r[MAX_RECORDS];
+    u32 count = records_load(r), i = 0, found = 0;
+    if (id == COUNT || id == LIST) {
+        if (want < 8) return BAD_ARGUMENT;
+        for (; i < count; i++) {
+            if (r[i].slice != slice) continue;
+            if (id == LIST && want >= 24 + found * 16) memcpy(out + 8 + found * 16, r[i].id, 16);
+            found++;
+        }
+        if (id == LIST && want < 8 + found * 16) found = (u32)((want - 8) / 16);
+        memcpy(out, &(u64){found}, 8);
+        *room = id == LIST ? 8 + found * 16 : 8;
+        return 0;
+    }
+    const u8 *uuid = in + (id == SET ? 8 : 4);
+    while (i < count && (r[i].slice != slice || memcmp(r[i].id, uuid, 16))) i++;
+    if (id == SET) {
+        u64 size = rd64(in + 0x20);
+        if (rd32(in + 4) != 1 || rd32(in + 0x28) || !size || size > sizeof r->data) return BAD_ARGUMENT;
+        if (i == MAX_RECORDS) return 0xC000 | ENOSPC;
+        r[i] = (Record){.slice = slice, .size = (u32)size};
+        memcpy(r[i].id, uuid, 16);
+        memcpy(r[i].data, (const u8 *)rd64(in + 0x18), size);
+        return records_save(r, max(count, i + 1));
+    }
+    if (i == count || (in[0x14] | in[0x15] << 8) != KEY) return NO_ENTRY;
+    if (id == REMOVE) {
+        r[i] = r[count - 1];
+        return records_save(r, count - 1);
+    }
+    if (want < 8 + r[i].size) return BAD_ARGUMENT;
+    memcpy(out, &(u64){r[i].size}, 8);
+    memcpy(out + 8, r[i].data, r[i].size);
+    *room = 8 + sizeof r->data < want ? 8 + sizeof r->data : want;
+    return 0;
+}
+
 static u32 container(void *, u32 id, const u64 *, u32, const u8 *in, u64 n, u8 *out, u64 *room, u64 *, u32 *nresult)
 {
-    enum { SPACE = 6, VOLUME_SPACE, UNLOCK_RECORD = 13, UNLOCK_RECORDS = 55, NO_ENTRY = 0xC002 };
+    enum { SPACE = 6, VOLUME_SPACE, RECORD_GET = 13, RECORD_LIST, RECORD_SET = 16, RECORD_REMOVE, CRYPTO, KEY_STATE, RECORD_COUNT = 55, PROGRESS = 4 };
     u32 slice = n >= 4 ? rd32(in) : 0;
     u64 want = *room, space = disk_free();
     *room = *nresult = 0;
@@ -584,14 +655,18 @@ static u32 container(void *, u32 id, const u64 *, u32, const u8 *in, u64 n, u8 *
         memcpy(out + 32, (u64[]){DISK_SIZE / 4096, space / 4096}, 16);
         return 0;
     }
-    if (id != VOLUME_SPACE && id != UNLOCK_RECORD && id != UNLOCK_RECORDS) {
+    bool record = id == RECORD_GET || id == RECORD_LIST || id == RECORD_SET || id == RECORD_REMOVE || id == RECORD_COUNT;
+    if (id != VOLUME_SPACE && id != CRYPTO && id != KEY_STATE && !record) {
         tracef("container method %u\n", id);
         return UNSUPPORTED;
     }
     if (slice >= countof(SLICES) || !SLICES[slice].name) return NO_DEVICE;
-    if (id == UNLOCK_RECORD) return NO_ENTRY;
-    u64 answer[2] = {id == VOLUME_SPACE ? DISK_SIZE : 0, slice == 4 ? DISK_SIZE - space : 0};
-    *room = id == VOLUME_SPACE ? 16 : 8;
+    if (record) return unlock_record(id, slice, in, n, out, want, room);
+    if (id == KEY_STATE) return 0xC000 | EINVAL;
+    if (id == CRYPTO && (n < 8 || rd32(in + 4) != PROGRESS)) return 0xC000 | EINVAL;
+    u64 answer[4] = {};
+    if (id == VOLUME_SPACE) answer[0] = DISK_SIZE, answer[1] = slice == 4 ? DISK_SIZE - space : 0;
+    *room = id == VOLUME_SPACE ? 16 : 32;
     if (want < *room) return BAD_ARGUMENT;
     memcpy(out, answer, *room);
     return 0;
