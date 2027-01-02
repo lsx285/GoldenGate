@@ -11,7 +11,7 @@ jobs:
       - run: |
           sw_vers
           clang -std=gnu23 -dynamiclib -framework IOKit -o libgpuspy.dylib tests/gpuspy.c
-          clang -std=gnu23 -fobjc-arc -framework Foundation -framework Metal -framework IOSurface -Wl,-U,_gpu_memory -o metal tests/metal.m
+          clang -std=gnu23 -fobjc-arc -framework Foundation -framework IOKit -framework Metal -framework IOSurface -Wl,-U,_gpu_memory -o metal tests/metal.m
           ./metal > plain.txt 2>&1 || echo "exit $?"
           DYLD_INSERT_LIBRARIES=$PWD/libgpuspy.dylib ./metal > calls.txt 2>&1 || echo "exit $?"
           ioreg -l -w0 -r -c AppleParavirtGPU > gpu.txt

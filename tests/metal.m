@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <IOKit/IOKitLib.h>
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 
@@ -60,9 +61,18 @@ static void pixels(id<MTLTexture> t, const char *name)
     printf("PIXELS %s %08x %08x %08x %08x\n", name, p[0], p[1], p[2], p[3]);
 }
 
+static void classes(const char *name)
+{
+    CFStringRef s = CFStringCreateWithCString(nullptr, name, kCFStringEncodingUTF8);
+    printf("classes");
+    for (; s; s = IOObjectCopySuperclassForClass(s)) printf(" %s", CFStringGetCStringPtr(s, kCFStringEncodingUTF8) ?: "?");
+    printf("\n");
+}
+
 int main(void)
 {
     @autoreleasepool {
+        classes("AppleParavirtGPU");
         step("device");
         id<MTLDevice> d = MTLCreateSystemDefaultDevice();
         if (!d) return puts("no device"), 1;
