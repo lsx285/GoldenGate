@@ -1,0 +1,14 @@
+name: APFS
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apfs:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          clang -std=c23 -Wall -framework IOKit -framework CoreFoundation -o apfs tests/apfs.c
+          diskutil apfs list | grep -i "disk\|capacity"
+          sudo ./apfs disk2 disk2s1 disk2s2 disk2s5 2>&1
+          df -k / /System/Volumes/Data
