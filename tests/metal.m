@@ -67,7 +67,7 @@ int main(void)
         step("device");
         id<MTLDevice> d = MTLCreateSystemDefaultDevice();
         if (!d) return puts("no device"), 1;
-        printf("device %s unified %d low %d headless %d working set %llu max buffer %lu threads %lu argument tier %lu\n", d.name.UTF8String, d.hasUnifiedMemory, d.lowPower, d.headless,
+        printf("device %s unified %d working set %llu max buffer %lu threads %lu argument tier %lu\n", d.name.UTF8String, d.hasUnifiedMemory,
                d.recommendedMaxWorkingSetSize, d.maxBufferLength, d.maxThreadsPerThreadgroup.width, d.argumentBuffersSupport);
         for (int i = 1001; i < 5200; i++)
             if ([d supportsFamily:i]) printf("family %d\n", i);

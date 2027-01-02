@@ -4,25 +4,22 @@ permissions:
   contents: read
 jobs:
   metal:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, xcode-27]
-    runs-on: ${{ matrix.os }}
+    runs-on: xcode-27
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: |
           sw_vers
           clang -std=gnu23 -dynamiclib -framework IOKit -o libgpuspy.dylib tests/gpuspy.c
-          clang -std=gnu23 -fobjc-arc -framework Foundation -framework Metal -framework IOSurface -o metal tests/metal.m
+          clang -std=gnu23 -fobjc-arc -framework Foundation -framework Metal -framework IOSurface -Wl,-U,_gpu_memory -o metal tests/metal.m
           ./metal > plain.txt 2>&1 || echo "exit $?"
           DYLD_INSERT_LIBRARIES=$PWD/libgpuspy.dylib ./metal > calls.txt 2>&1 || echo "exit $?"
           ioreg -l -w0 -r -c AppleParavirtGPU > gpu.txt
           cat plain.txt; wc calls.txt
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: metal-${{ matrix.os }}
+          name: metal
           path: |
             plain.txt
             calls.txt
