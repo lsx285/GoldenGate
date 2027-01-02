@@ -20,7 +20,7 @@ typedef struct {
     u64 start, end, off;
     HANDLE section;
     u8 prot, max_prot, kind, tag;
-    bool absent;
+    bool absent, written;
 } Region;
 
 enum { R_ANON, R_LAZY, R_FILE, R_SHARED };
