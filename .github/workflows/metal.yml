@@ -24,3 +24,4 @@ jobs:
             plain.txt
             calls.txt
             gpu.txt
+            metal
