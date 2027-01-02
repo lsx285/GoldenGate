@@ -1,0 +1,17 @@
+name: Sound driver
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  audio:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          clang -std=c23 -O2 -Wall -arch arm64e -bundle -framework CoreAudio -framework CoreFoundation -Wl,-x -o audio guest/audio.c
+          codesign -f -s - -i goldengate.audio audio
+          file audio && nm -gU audio && ls -l audio
+      - uses: actions/upload-artifact@v5
+        with:
+          name: audio
+          path: audio
