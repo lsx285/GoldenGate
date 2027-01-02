@@ -25,9 +25,8 @@ static void scalars(const char *name, const uint64_t *p, uint32_t n)
     printf("\n");
 }
 
-__attribute__((visibility("default"))) void gpu_memory(const char *when)
+static void memory(const char *when)
 {
-    pthread_mutex_lock(&gate);
     printf("MEMORY %s\n", when);
     for (mach_vm_address_t at = 0;;) {
         mach_vm_size_t size;
@@ -35,12 +34,11 @@ __attribute__((visibility("default"))) void gpu_memory(const char *when)
         mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
         natural_t depth = 9;
         if (mach_vm_region_recurse(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&info, &count)) break;
-        if (info.user_tag == VM_MEMORY_IOKIT || info.user_tag == VM_MEMORY_IOACCELERATOR) {
+        if ((info.user_tag == VM_MEMORY_IOKIT || info.user_tag == VM_MEMORY_IOACCELERATOR) && info.protection & VM_PROT_WRITE) {
             printf(" region %llx size %llx tag %u prot %x\n", at, size, info.user_tag, info.protection);
             static const char zero[32];
-            if (info.protection & VM_PROT_READ)
-                for (mach_vm_size_t i = 0, lines = 0; i < size && lines < 256; i += 32)
-                    if (memcmp((char *)at + i, zero, 32)) {
+            for (mach_vm_size_t i = 0, lines = 0; i < size && lines < 1024; i += 32)
+                if (memcmp((char *)at + i, i ? (char *)at + i - 32 : zero, 32)) {
                         char name[32];
                         snprintf(name, sizeof name, "+%llx", i);
                         bytes(name, (char *)at + i, 32);
@@ -50,6 +48,12 @@ __attribute__((visibility("default"))) void gpu_memory(const char *when)
         at += size;
     }
     fflush(stdout);
+}
+
+__attribute__((visibility("default"))) void gpu_memory(const char *when)
+{
+    pthread_mutex_lock(&gate);
+    memory(when);
     pthread_mutex_unlock(&gate);
 }
 
@@ -123,9 +127,11 @@ static void peek(uintptr_t p)
 
 static kern_return_t trap(io_connect_t c, uint32_t i, int n, uintptr_t a, uintptr_t b, uintptr_t d, uintptr_t e, uintptr_t f, uintptr_t g)
 {
+    bool submit = c == gpu && !i;
+    if (submit) pthread_mutex_lock(&gate), memory("submit"), bytes("args", (void *)e, b);
     kern_return_t r = IOConnectTrap6(c, i, a, b, d, e, f, g);
     if (c != gpu) return r;
-    pthread_mutex_lock(&gate);
+    if (!submit) pthread_mutex_lock(&gate);
     printf("TRAP%d %x (%lx %lx %lx %lx %lx %lx) = %x\n", n, i, a, b, d, e, f, g, r);
     if (n > 0) peek(a);
     if (n > 1) peek(b);

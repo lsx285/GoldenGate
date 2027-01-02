@@ -21,7 +21,6 @@ static NSString *const SOURCE = @"#include <metal_stdlib>\n"
 
 static void finish(id<MTLCommandBuffer> b, const char *name)
 {
-    if (gpu_memory) gpu_memory(name);
     [b commit];
     [b waitUntilCompleted];
     printf("DONE %s status %lu error %s\n", name, b.status, b.error ? b.error.description.UTF8String : "none");
