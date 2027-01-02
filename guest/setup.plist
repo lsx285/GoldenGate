@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>com.apple.mbsystemadministration</string>
+<key>ProgramArguments</key><array><string>/System/Library/CoreServices/Setup Assistant.app/Contents/Resources/mbsystemadministration</string></array>
+<key>EnvironmentVariables</key><dict><key>DYLD_INSERT_LIBRARIES</key><string>/usr/lib/goldengate.setup.dylib</string></dict>
+<key>MachServices</key><dict><key>com.apple.mbsystemadministration</key><true/><key>com.apple.mbsystemadministration.override</key><true/></dict>
+<key>POSIXSpawnType</key><string>Adaptive</string>
+<key>EnableTransactions</key><false/>
+<key>EnablePressuredExit</key><false/>
+<key>UserName</key><string>root</string>
+</dict></plist>

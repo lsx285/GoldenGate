@@ -74,6 +74,17 @@ static void add_audio(const wchar_t *root)
     write_file(root, L"Library\\Audio\\Plug-Ins\\HAL\\GoldenGate.driver\\Contents\\MacOS\\GoldenGate", code, sizeof code);
 }
 
+static void add_setup(const wchar_t *root)
+{
+    static const char plist[] = {
+#embed "../guest/setup.plist"
+    }, code[] = {
+#embed "../guest/setup.dylib"
+    };
+    write_file(root, L"System\\Library\\LaunchDaemons\\com.apple.mbsystemadministration.plist", plist, sizeof plist);
+    write_file(root, L"usr\\lib\\goldengate.setup.dylib", code, sizeof code);
+}
+
 static void switch_off(const wchar_t *root, const wchar_t *file)
 {
     wchar_t path[1024], off[1024];
@@ -168,5 +179,6 @@ void setup(const wchar_t *dir)
     FindClose(h);
     add_network(root);
     add_audio(root);
+    add_setup(root);
     cache_prepare(root);
 }

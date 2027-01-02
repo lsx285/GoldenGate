@@ -177,6 +177,7 @@ i32 vfs_by_id(u64 id, char *out, u32 cap)
 
 i32 vfs_real(const char *path, bool follow, char *out, size_t cap)
 {
+    enum { NOFOLLOW_ANY = 1, NO_DOTDOT = 2, RESOLVE_RULES = 0x1FF, MAX_LINKS = 32 };
     char rest[4096];
     u32 n = 0, links = 0;
     size_t rn = strlen(path);
@@ -185,6 +186,11 @@ i32 vfs_real(const char *path, bool follow, char *out, size_t cap)
     memcpy(rest, path, rn + 1);
     u64 id;
     i32 used = 0;
+    u32 rules = 0;
+    if (!strncmp(path, "/.nofollow/", 11)) rules = NOFOLLOW_ANY, used = 10;
+    else if (!strncmp(path, "/.resolve/", 10) && (sscanf(path, "/.resolve/%u%n", &rules, &used) != 1 || path[used] != '/' || rules > RESOLVE_RULES)) return EINVAL;
+    if (used) memmove(rest, rest + used, rn + 1 - used);
+    if (rules & NOFOLLOW_ANY) links = MAX_LINKS;
     if (!strncmp(path, "/.vol/", 6) && sscanf(path, "/.vol/%*u/%llu%n", &id, &used) == 1) {
         char real[1024];
         i32 err = vfs_by_id(id, real, sizeof real);
@@ -203,6 +209,7 @@ i32 vfs_real(const char *path, bool follow, char *out, size_t cap)
             continue;
         }
         if (len == 2 && p[0] == '.' && p[1] == '.') {
+            if (rules & NO_DOTDOT) return ENOTCAPABLE;
             while (n && out[--n] != '/');
             p = e;
             continue;
@@ -217,7 +224,7 @@ i32 vfs_real(const char *path, bool follow, char *out, size_t cap)
         const char *t = *after || follow ? link_target(out, n) : nullptr;
         p = e;
         if (!t) continue;
-        if (++links > 32) return ELOOP;
+        if (++links > MAX_LINKS) return ELOOP;
         char next[4096];
         size_t tn = strlen(t), en = strlen(e);
         if (tn + en >= sizeof next) return ENAMETOOLONG;
