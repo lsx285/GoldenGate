@@ -1,0 +1,16 @@
+name: Volumes
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  volumes:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          clang -std=c23 -Wall -o volumes tests/volumes.c && ./volumes
+          mount
+          ls -la /System/Volumes /System/Volumes/Data
+          diskutil apfs list
+          diskutil info /
+          diskutil info /System/Volumes/Data
