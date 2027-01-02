@@ -6,9 +6,11 @@
 Task *task;
 thread_local Thread *self;
 static HANDLE events[THREADS];
+static thread_local u32 woken[16];
+static thread_local u32 nwoken;
 static wchar_t prefix[32];
 
-enum { MAGIC = 0x51434E31, CHUNK = 1 << 20 };
+enum { MAGIC = 0x51434E31, CHUNK = 1 << 20, SPIN_MIN = 8000, SPIN_MAX = 400000, WOKEN = 0, SPINNING, BLOCKED };
 
 static u64 clock_scale;
 u64 tick_scale;
@@ -43,8 +45,6 @@ void lock(void)
         if (K->lock) SwitchToThread();
     }
 }
-
-void unlock(void) { _InterlockedExchange((volatile long *)&K->lock, 0); }
 
 bool lock_held(void) { return K->lock == GetCurrentThreadId(); }
 
@@ -87,12 +87,12 @@ static void unchain(Thread *t)
     t->chan = nullptr;
 }
 
-static HANDLE event_of(const Thread *t)
+static HANDLE event_at(u32 slot)
 {
-    HANDLE *h = &events[t->slot];
+    HANDLE *h = &events[slot];
     if (!*h) {
         wchar_t name[64];
-        swprintf(name, countof(name), L"%ls-%u", prefix, t->slot);
+        swprintf(name, countof(name), L"%ls-%u", prefix, slot);
         if (!(*h = CreateEventW(nullptr, FALSE, FALSE, name))) die("cannot create an event (%lu)", GetLastError());
     }
     return *h;
@@ -109,7 +109,22 @@ HANDLE frame_event(void)
     return h;
 }
 
-static void release(Thread *t) { SetEvent(event_of(t)); }
+static void release(Thread *t)
+{
+    if (_InterlockedExchange(&t->wake, WOKEN) != BLOCKED) return;
+    K->due[t->slot / 64] |= 1ull << (t->slot & 63);
+    if (nwoken == countof(woken)) SetEvent(event_at(t->slot));
+    else woken[nwoken++] = t->slot;
+}
+
+void unlock(void)
+{
+    u32 wake[countof(woken)], n = nwoken;
+    memcpy(wake, woken, n * sizeof *wake);
+    nwoken = 0;
+    _InterlockedExchange((volatile long *)&K->lock, 0);
+    while (n) SetEvent(event_at(wake[--n]));
+}
 
 void interrupt(Thread *t)
 {
@@ -131,6 +146,15 @@ static NTSTATUS wait_until(HANDLE event, u64 deadline)
     return r == WAIT_OBJECT_0 ? 0 : STATUS_TIMEOUT;
 }
 
+static void spin(const volatile long *wake)
+{
+    u64 end = __rdtsc() + self->spin;
+    while (*wake == SPINNING && __rdtsc() < end) {
+        _umonitor((void *)wake);
+        if (*wake == SPINNING) _umwait(1, end);
+    }
+}
+
 i32 sleep_on(const void *chan, u64 deadline)
 {
     Thread *t = self, **slot = channel(chan);
@@ -144,20 +168,22 @@ i32 sleep_on(const void *chan, u64 deadline)
         t->task->pool.nactive--;
         pool_kick(t->task);
     }
-    HANDLE event = event_of(t);
+    t->wake = SPINNING;
+    u64 start = __rdtsc();
     unlock();
-    NTSTATUS st = deadline == FOREVER ? NtWaitForSingleObject(event, FALSE, nullptr) : wait_until(event, deadline);
+    spin(&t->wake);
+    NTSTATUS st = 0;
+    if (_InterlockedCompareExchange(&t->wake, BLOCKED, SPINNING) == SPINNING) {
+        HANDLE event = event_at(t->slot);
+        while (t->wake == BLOCKED && st != STATUS_TIMEOUT) st = deadline == FOREVER ? NtWaitForSingleObject(event, FALSE, nullptr) : wait_until(event, deadline);
+    }
+    t->spin = __rdtsc() - start < SPIN_MAX ? SPIN_MAX : max(t->spin / 2, SPIN_MIN);
     lock();
+    K->due[t->slot / 64] &= ~(1ull << (t->slot & 63));
     i32 err = 0;
-    if (st == STATUS_TIMEOUT) {
-        if (t->chan) {
-            unchain(t);
-            err = ETIMEDOUT;
-        } else {
-            unlock();
-            WaitForSingleObject(event, INFINITE);
-            lock();
-        }
+    if (t->chan) {
+        unchain(t);
+        err = ETIMEDOUT;
     }
     if (active) t->task->pool.nactive++;
     if (t->interrupted) {
@@ -213,7 +239,7 @@ Thread *thread_alloc(Task *t)
     h->slot = i * 64 + (u32)_tzcnt_u64(~K->slots[i]);
     K->slots[i] |= 1ull << (h->slot & 63);
     h->task = t;
-    ResetEvent(event_of(h));
+    ResetEvent(event_at(h->slot));
     return h;
 }
 
@@ -339,6 +365,8 @@ Task *task_find(u32 pid)
 
 void task_cleanup(Task *t, u32 status)
 {
+    for (u32 i = 0; i < countof(K->due); i++)
+        for (u64 m = K->due[i]; m; m &= m - 1) SetEvent(event_at(i * 64 + (u32)_tzcnt_u64(m)));
     if (K->console == t) K->console = nullptr;
     sync_forget(t);
     remote_end(t);

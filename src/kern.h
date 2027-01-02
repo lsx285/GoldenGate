@@ -85,7 +85,7 @@ typedef struct {
 
 typedef struct {
     u32 plain[2][8], coop[8], nthreads, nactive, creating;
-    Thread *idle;
+    Thread *idle, *waking;
     Kq *kq, *loops, *ready, *ready_tail;
     bool open, manager;
 } Pool;
@@ -140,6 +140,8 @@ struct Thread {
     Port *self, *reply, *special[8];
     u64 tid, pthread, queue, stack;
     u32 sigmask, sigpend, port, wintid, slot, suspended;
+    volatile long wake;
+    u32 spin;
     u32 period[4];
     bool interrupted, active, used, step, calling, restated;
     u32 trap, trap_signal, forward;
@@ -224,7 +226,7 @@ typedef struct {
     Stored stores[4];
     Session *sessions;
     Sem *sems;
-    u64 next_activity, next_tid, slots[THREADS / 64];
+    u64 next_activity, next_tid, slots[THREADS / 64], due[THREADS / 64];
     Sock *names;
     Pty *ptys[PTYS];
     struct Lock **locks;

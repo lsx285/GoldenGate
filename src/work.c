@@ -78,7 +78,7 @@ void pool_kick(Task *t)
 {
     Pool *p = &t->pool;
     if (!p->open || t->dying) return;
-    while (assign(t, nullptr, false)) {
+    while (!p->waking && assign(t, nullptr, false)) {
         Thread *h = p->idle;
         if (!h) {
             if (!p->creating && p->nthreads < MAX_WORKERS) {
@@ -89,6 +89,7 @@ void pool_kick(Task *t)
         }
         p->idle = h->idle_next;
         assign(t, h, true);
+        p->waking = h;
         wake_all(h);
     }
 }
@@ -112,6 +113,7 @@ void pool_exit(Thread *h)
     while (*p && *p != h) p = &(*p)->idle_next;
     if (*p) *p = h->idle_next;
     finish(h);
+    if (h->task->pool.waking == h) h->task->pool.waking = nullptr;
     h->task->pool.nthreads--;
     h->stack = 0;
 }
@@ -169,6 +171,7 @@ static void park(Cpu *c)
                 *i = h->idle_next;
                 h->work = WORK_EXIT;
             }
+            if (p->waking == h) p->waking = nullptr;
         }
         enter(c, h, 0);
         if ((h->work == WORK_EVENTS || h->work == WORK_LOOP) && !c->x[5]) continue;
