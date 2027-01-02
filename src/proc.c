@@ -181,7 +181,7 @@ static void kinfo(const Task *t, u8 *k)
     u64 start[2] = {t->start / 1000000, t->start % 1000000};
     memset(k, 0, 648);
     memcpy(k, start, 16);
-    *(u32 *)(k + 32) = 0x4004 | (t->traced ? 0x800 : 0);
+    *(u32 *)(k + 32) = 0x4004 | (t->tracer ? 0x800 : 0);
     k[36] = t->state == TASK_ZOMBIE ? 5 : t->stopped ? 4 : 2;
     memcpy(k + 40, &t->pid, 4);
     strncpy((char *)k + 243, leaf(t), 16);

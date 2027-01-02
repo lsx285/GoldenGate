@@ -1,0 +1,21 @@
+name: Guest code
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          flags="-std=c23 -O2 -Wall -arch arm64e -Wl,-x"
+          mkdir out
+          clang $flags -bundle -framework CoreAudio -framework CoreFoundation -o out/audio.driver guest/audio.c
+          clang $flags -dynamiclib -lobjc -install_name /usr/lib/goldengate.setup.dylib -o out/setup.dylib guest/setup.c
+          codesign -f -s - -i goldengate.audio out/audio.driver
+          codesign -f -s - -i goldengate.setup out/setup.dylib
+          file out/* && ls -l out
+      - uses: actions/upload-artifact@v5
+        with:
+          name: guest
+          path: out
