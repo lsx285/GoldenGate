@@ -121,3 +121,36 @@ void boot_main(const wchar_t *dir)
         }
     }
 }
+
+void shot_main(const wchar_t *dir, const wchar_t *file)
+{
+    vfs_init(dir);
+    kernel_open();
+    if (!surface_shown(&shown)) die("nothing is on the screen");
+    HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    u32 size = shown.row * shown.height;
+    BITMAPFILEHEADER head = {0x4D42, 54 + size, 0, 0, 54};
+    BITMAPINFOHEADER info = {40, (i32)shown.row / 4, -(i32)shown.height, 1, 32, BI_RGB, size};
+    if (h == INVALID_HANDLE_VALUE || !host_write(h, &head, sizeof head, 0) || !host_write(h, &info, sizeof info, 14) || !host_write(h, shown.pixels, size, 54)) die("cannot write %ls (%lu)", file, GetLastError());
+    CloseHandle(h);
+}
+
+void click_main(const wchar_t *dir, double x, double y)
+{
+    vfs_init(dir);
+    kernel_open();
+    if (!surface_shown(&shown)) die("nothing is on the screen");
+    for (u32 i = 0; i < 4; i++) {
+        hid_pointer(x / shown.width, y / shown.height, i == 2);
+        Sleep(60);
+    }
+}
+
+void press_main(const wchar_t *dir, u32 key)
+{
+    vfs_init(dir);
+    kernel_open();
+    hid_key(key, true);
+    Sleep(40);
+    hid_key(key, false);
+}

@@ -207,8 +207,13 @@ typedef struct {
     u64 intervals;
     struct Ring *audio;
     bool stopping;
+    char watch[256];
     Port *host, *host_priv, *clock[2], *host_special[40], *io_main, *io_node[16];
     struct Memory *hid_memory;
+    struct {
+        Port *port;
+        u32 kind;
+    } calendar[64];
     struct {
         struct Memory *queue;
         Port *notify;
@@ -271,6 +276,9 @@ void hid_scroll(double x, double y);
 void hid_key(u32 usage, bool down);
 HANDLE frame_event(void);
 void boot_main(const wchar_t *dir);
+void shot_main(const wchar_t *dir, const wchar_t *file);
+void click_main(const wchar_t *dir, double x, double y);
+void press_main(const wchar_t *dir, u32 key);
 void surface_unport(Port *p);
 u32 iokit_trap(const u64 *a);
 void iterator_free(Port *p);
@@ -313,6 +321,7 @@ Msg *msg_new(u32 size, u32 ndesc);
 u32 msg_bytes(const Port *p, u64 opts);
 u32 msg_take(const MsgArgs *a, Port *p, u32 *aux);
 Msg *mig_call(Port *p, Msg *req);
+void calendar_changed(void);
 u32 give_carried(Task *t, Port *p, u8 carried);
 void msg_post(Port *p, Msg *m);
 void msg_free(Msg *m);

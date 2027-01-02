@@ -532,6 +532,17 @@ static u32 host_call(Call *c, Port *host, u32 id)
     case 202: put32(c, PAGE); return 0;
     case 205: put_port(c, K->io_main); return 0;
     case 206: put_port(c, K->clock[a == 1]); return 0;
+    case 217:
+        if (a >= 2) return KERN_INVALID_ARGUMENT;
+        for (u32 i = 0; i < countof(K->calendar); i++) {
+            typeof(*K->calendar) *s = &K->calendar[i];
+            if (s->port && !s->port->dead) continue;
+            if (s->port) drop_right(s->port, MOVE_ONCE);
+            *s = (typeof(*s)){c->m->desc[0].port, a};
+            c->m->desc[0].port = nullptr;
+            return 0;
+        }
+        return KERN_RESOURCE_SHORTAGE;
     case 412:
         a = arg32(c, 4);
         if (!host->object || a >= countof(K->host_special)) return KERN_INVALID_ARGUMENT;
@@ -550,6 +561,20 @@ static u32 host_call(Call *c, Port *host, u32 id)
         return 0;
     }
     return MIG_BAD_ID;
+}
+
+void calendar_changed(void)
+{
+    for (u32 i = 0; i < countof(K->calendar); i++) {
+        typeof(*K->calendar) *s = &K->calendar[i];
+        if (!s->port) continue;
+        Msg *m = msg_new(24, 0);
+        m->id = 950 + s->kind;
+        m->remote = s->port;
+        m->remote_type = MOVE_ONCE;
+        s->port = nullptr;
+        msg_post(m->remote, m);
+    }
 }
 
 static u32 vm_remote(Call *c, Task *t, u32 id)

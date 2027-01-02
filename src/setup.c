@@ -90,14 +90,14 @@ static void move_services(const wchar_t *from, const wchar_t *to, const char *na
     FindClose(h);
 }
 
-static void keep_services(const wchar_t *root, const wchar_t *dir, const char *keep)
+static void choose(const wchar_t *root, const wchar_t *dir, const char *names)
 {
     wchar_t on[1024], off[1024];
     swprintf(on, countof(on), L"%ls\\%ls", root, dir);
     swprintf(off, countof(off), L"%ls.off", on);
     CreateDirectoryW(off, nullptr);
-    move_services(on, off, keep, false);
-    move_services(off, on, keep, true);
+    move_services(on, off, names, true);
+    move_services(off, on, names, false);
 }
 
 static void choose_services(const wchar_t *root)
@@ -110,10 +110,8 @@ static void choose_services(const wchar_t *root)
         L"System\\Library\\PrivateFrameworks\\MobileAccessoryUpdater.framework\\Support\\auearlyboot", L"System\\Library\\xpc\\launchd.plist", L"System\\Library\\xpc\\launchd.plist.sig", L"System\\Library\\Audio\\Plug-Ins\\HAL",
         L"Library\\Audio\\Plug-Ins\\HAL\\ParrotAudioPlugin.driver"};
     static const wchar_t *const idle[] = {L"dirs_cleaner", L"cc_fips_test"};
-    static const char daemons[] = {
-#embed "../guest/daemons.txt" suffix(, 0)
-    }, agents[] = {
-#embed "../guest/agents.txt" suffix(, 0)
+    static const char off[] = {
+#embed "../guest/off.txt" suffix(, 0)
     };
     wchar_t path[1024];
     for (u32 i = 0; i < countof(boot); i++) switch_off(root, boot[i]);
@@ -123,12 +121,9 @@ static void choose_services(const wchar_t *root)
         swprintf(path, countof(path), L"%ls\\usr\\libexec\\%ls", root, idle[i]);
         if (!CopyFileW(yes, path, FALSE)) die("cannot replace %ls (%lu)", path, GetLastError());
     }
-    keep_services(root, L"System\\Library\\LaunchDaemons", daemons);
-    keep_services(root, L"Library\\LaunchDaemons", "");
-    keep_services(root, L"Library\\Apple\\System\\Library\\LaunchDaemons", "");
-    keep_services(root, L"System\\Library\\LaunchAgents", agents);
-    keep_services(root, L"System\\Library\\LaunchAngels", "");
-    keep_services(root, L"Library\\Apple\\System\\Library\\LaunchAgents", "");
+    choose(root, L"System\\Library\\LaunchDaemons", off);
+    choose(root, L"System\\Library\\LaunchAgents", off);
+    choose(root, L"System\\Library\\LaunchAngels", off);
 }
 
 void setup(const wchar_t *dir)

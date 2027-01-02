@@ -162,6 +162,13 @@ static void take_over(Job *j)
     unlock();
 }
 
+static bool watched(const char *path)
+{
+    const char *name = strrchr(path, '/') + 1, *at = strstr(K->watch, name);
+    size_t n = strlen(name);
+    return *name && at && (at == K->watch || at[-1] == ',') && (!at[n] || at[n] == ',');
+}
+
 static void begin(Job *j)
 {
     static Cpu c;
@@ -174,6 +181,7 @@ static void begin(Job *j)
     self->port = give_right(task, self->self, RIGHT_SEND);
     self->cpu = (u64)&c;
     thread_drop(host);
+    task->traced |= watched(j->path);
     unlock();
     adopt_log();
     vfs_forget_all();
@@ -667,20 +675,35 @@ static DWORD WINAPI boot(void *arg)
     return 0;
 }
 
-static void clear_shm(void)
+static void clear(const wchar_t *dir)
 {
-    wchar_t dir[MAX_PATH], path[MAX_PATH * 2];
+    wchar_t path[1024];
     WIN32_FIND_DATAW d;
-    swprintf(dir, countof(dir), L"%ls\\private\\var\\run\\goldengate.shm", root_dir);
-    CreateDirectoryW(dir, nullptr);
     swprintf(path, countof(path), L"%ls\\*", dir);
     HANDLE h = FindFirstFileW(path, &d);
     if (h == INVALID_HANDLE_VALUE) die("cannot list %ls (%lu)", dir, GetLastError());
     do {
+        if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
         swprintf(path, countof(path), L"%ls\\%ls", dir, d.cFileName);
-        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW(path);
+        bool folder = d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+        if (folder && !(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) clear(path);
+        if (folder) RemoveDirectoryW(path);
+        else DeleteFileW(path);
     } while (FindNextFileW(h, &d));
     FindClose(h);
+}
+
+static void clear_run(void)
+{
+    wchar_t path[MAX_PATH * 2];
+    swprintf(path, countof(path), L"%ls\\private\\var\\run", root_dir);
+    clear(path);
+    swprintf(path, countof(path), L"%ls\\private\\tmp", root_dir);
+    clear(path);
+    swprintf(path, countof(path), L"%ls\\private\\var\\run\\goldengate.shm", root_dir);
+    CreateDirectoryW(path, nullptr);
+    swprintf(path, countof(path), L"%ls\\private\\tmp\\.skipHello", root_dir);
+    CloseHandle(CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
 }
 
 static void describe_network(void)
@@ -723,12 +746,14 @@ void server_main(const wchar_t *dir)
     memset(K->stores, 0, sizeof K->stores);
     K->nidle = K->hosts_starting = 0;
     u32 seen = 0;
+    i64 drift = (i64)(wall_time() - mach_time());
     wake_all(&K->stopping);
     open_log();
+    clear_run();
     describe_network();
     net_start();
     audio_start();
-    clear_shm();
+    GetEnvironmentVariableA("GOLDENGATE_WATCH", K->watch, sizeof K->watch);
     task->traced = trace = GetEnvironmentVariableW(L"GOLDENGATE_TRACE", nullptr, 0);
     CloseHandle(CreateThread(nullptr, 0, boot, nullptr, 0, nullptr));
     for (;;) {
@@ -739,6 +764,8 @@ void server_main(const wchar_t *dir)
                 if (p && t->client) watch(p, t->winpid);
             }
         if (K->stopping) break;
+        i64 now = (i64)(wall_time() - mach_time());
+        if (llabs(now - drift) > 500000000) drift = now, calendar_changed();
         seen = K->nidle;
         if (seen < READY && !K->hosts_starting) {
             K->hosts_starting++;
@@ -886,9 +913,8 @@ int client_main(const wchar_t *dir, bool root, char **argv)
     task = task_new(K->kernel);
     task->cred = root ? LOCAL_ROOT : LOCAL_USER;
     strcpy(task->login, "goldengate");
-    bool session = K->console && !root;
-    if (session) task->cred.asid = K->console->cred.asid;
-    set_port(&task->special[4], session ? K->console->special[4] : K->init->registered[0]);
+    if (K->console) task->cred.asid = K->console->cred.asid;
+    set_port(&task->special[4], K->console ? K->console->special[4] : K->init->registered[0]);
     task->winpid = GetCurrentProcessId();
     task->client = true;
     task->traced = GetEnvironmentVariableW(L"GOLDENGATE_TRACE", nullptr, 0);
@@ -938,6 +964,13 @@ void stop_main(const wchar_t *dir)
     unlock();
 }
 
+static void print_place(u64 at)
+{
+    char name[256];
+    symbol(at, name, sizeof name);
+    printf("        %llx  %s\n", at, name);
+}
+
 static void print_stack(HANDLE p, u64 cpu, u32 running)
 {
     u64 x[33], frame[2];
@@ -961,12 +994,11 @@ static void print_stack(HANDLE p, u64 cpu, u32 running)
         ResumeThread(t);
         CloseHandle(t);
     }
-    printf("        %llx %llx", x[32], x[30]);
+    print_place(x[32]), print_place(x[30] & ((1ull << 47) - 1));
     for (u32 i = 0; i < 40 && ReadProcessMemory(p, (void *)x[29], frame, 16, nullptr) && frame[0] > x[29]; i++) {
-        printf(" %llx", frame[1] & ((1ull << 47) - 1));
+        print_place(frame[1] & ((1ull << 47) - 1));
         x[29] = frame[0];
     }
-    putchar('\n');
 }
 
 static void print_queue(const Kq *q, const char *kind)
@@ -1002,8 +1034,10 @@ static void print_peer(Task *t, u32 to, u32 reply)
 
 void list_main(const wchar_t *dir)
 {
+    vm_init();
     vfs_init(dir);
     kernel_open();
+    load_shared();
     lock();
     printf("server %u, idle %u, starting %u\n", K->server, K->nidle, K->hosts_starting);
     for (Task *t = K->tasks; t; t = t->next) {

@@ -61,6 +61,24 @@ static int cmd_boot(wchar_t **a)
     return 0;
 }
 
+static int cmd_shot(wchar_t **a)
+{
+    shot_main(a[0], a[1]);
+    return 0;
+}
+
+static int cmd_click(wchar_t **a)
+{
+    click_main(a[0], wcstod(a[1], nullptr), wcstod(a[2], nullptr));
+    return 0;
+}
+
+static int cmd_press(wchar_t **a)
+{
+    press_main(a[0], wcstoul(a[1], nullptr, 16));
+    return 0;
+}
+
 static int cmd_stop(wchar_t **a)
 {
     stop_main(a[0]);
@@ -81,6 +99,9 @@ static const struct {
     {L"undmg", 2, cmd_undmg, "undmg <image.dmg> <image>"},
     {L"setup", 1, cmd_setup, "setup <root>"},
     {L"ps", 1, cmd_ps, "ps <root>"},
+    {L"shot", 2, cmd_shot, "shot <root> <picture.bmp>"},
+    {L"click", 3, cmd_click, "click <root> <x> <y>"},
+    {L"press", 2, cmd_press, "press <root> <key usage>"},
     {L"stop", 1, cmd_stop, "stop <root>"},
     {L"serve", 1, cmd_serve},
     {L"guest", 1, cmd_guest},

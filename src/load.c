@@ -238,7 +238,6 @@ static void fill_commpage(u64 at)
     p[0x2F] = 1;
     p[0x34] = p[0x35] = p[0x36] = cpus;
     *(u64 *)(p + 0x38) = ms.ullTotalPhys;
-    *(u32 *)(p + 0x80) = 0x1B588BB3;
     p[0x90] = p[0x91] = 1;
     *(u64 *)(p + 0xA0) = boot_time();
     vm_protect(at, PAGE, PROT_R);
@@ -287,7 +286,7 @@ i32 load_process(const char *path, char **argv, char **envp, Image *out)
     u32 ac = 0, ec = 0, pc = 0;
     while (argv[ac]) ac++;
     while (envp[ec]) ec++;
-    u64 *argp = malloc((ac + 1) * 8ull), *envs = malloc((ec + 1) * 8ull);
+    u64 *argp = malloc((ac + 1) * 8ull), *envs = malloc((ec + 3) * 8ull);
     for (u32 i = 0; i < 6; i++) _rdrand64_step(&r[i]);
 #define APPLE(...) (snprintf(buf, sizeof buf, __VA_ARGS__), apple[pc++] = push_str(&sp, buf))
     APPLE("executable_path=%s", path);
@@ -304,7 +303,7 @@ i32 load_process(const char *path, char **argv, char **envp, Image *out)
     APPLE("th_port=0x%x", self->port);
     u64 top = sp;
     for (u32 i = ec; i--;) envs[i] = push_str(&sp, envp[i]);
-    if (trace && task->pid > 1) envs[ec++] = push_str(&sp, "OS_ACTIVITY_DT_MODE=YES");
+    if (trace && task->pid > 1) envs[ec++] = push_str(&sp, "OS_ACTIVITY_DT_MODE=YES"), envs[ec++] = push_str(&sp, "OS_ACTIVITY_MODE=debug");
     for (u32 i = ac; i--;) argp[i] = push_str(&sp, argv[i]);
     u64 head = (strlen(path) + 8) & ~7ull, n = top - sp;
     lock();

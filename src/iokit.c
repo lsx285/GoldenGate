@@ -4,7 +4,7 @@ enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = 
 enum : u32 { DICTIONARY = 1, ARRAY, SET, NUMBER, SYMBOL = 8, CHARS, DATA, FLAG, END = 0x80000000 };
 enum { RECURSIVE = 1, PARENTS = 2 };
 #define ENTRY 0x100000100
-enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, OPTIONS, SURFACE, HID, DRIVE, DISK, SYSTEM_VOLUME, BOOT_VOLUME, POINTER, KEYBOARD, NODES };
+enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, DISK, SYSTEM_VOLUME, BOOT_VOLUME, POINTER, KEYBOARD, NODES };
 
 typedef struct Property {
     const char *name;
@@ -16,6 +16,8 @@ typedef struct Property {
 
 #define STR(name, s) {name, CHARS, sizeof s - 1, s}
 #define BYTES(name, s) {name, DATA, sizeof s, s}
+#define PADDED(name, n, s) {name, DATA, n, (const char[n]){s}}
+#define CELL(name, v) {name, DATA, 4, (const char *)&(const u32){v}}
 #define WORD(name, v) {name, NUMBER, 32, .number = (v)}
 #define LONG(name, v) {name, NUMBER, 64, .number = (v)}
 #define DICT(name, items) {name, DICTIONARY, countof(items), .item = (items)}
@@ -47,23 +49,93 @@ static const struct {
     const char *name, *classes;
     u32 parent;
     bool tree;
-    Property property[14];
+    Property property[48];
 } NODE[NODES] = {
     [ROOT] = {"Root", "IORegistryEntry:OSObject", ROOT, true},
-    [PLATFORM] = {"J274AP", "IOPlatformExpertDevice:IOService:IORegistryEntry:OSObject", ROOT, true, {
+    [PLATFORM] = {"VMA2MACOSAP", "IOPlatformExpertDevice:IOService:IORegistryEntry:OSObject", ROOT, true, {
         STR("IOPlatformUUID", "3E1E5D0C-27A3-4B0E-9C55-476F6C64656E"),
         STR("IOPlatformSerialNumber", "GOLDENGATE01"),
-        BYTES("model", "Macmini9,1"),
-        BYTES("compatible", "J274AP\0Macmini9,1\0AppleARM"),
+        BYTES("model", "VirtualMac2,1"),
+        BYTES("compatible", "VMA2MACOSAP\0VirtualMac2,1\0AppleVirtualPlatformARM"),
         BYTES("manufacturer", "Apple Inc."),
-        BYTES("target-type", "J274"),
+        BYTES("target-type", "VMA2MACOS"),
+        BYTES("target-sub-type", "VMA2MACOSAP"),
+        PADDED("platform-name", 32, "vmapple2"),
+        PADDED("serial-number", 32, "GOLDENGATE01"),
+        PADDED("model-number", 32, "VM001"),
+        PADDED("region-info", 32, "LL/A"),
     }},
     [POWER] = {"IOPMrootDomain", "IOPMrootDomain:IOService:IORegistryEntry:OSObject", PLATFORM, false, {
         LONG("System Capabilities", 15),
         {"IOSleepSupported", FLAG, 1},
     }},
     [RESOURCES] = {"IOResources", "IOResources:IOService:IORegistryEntry:OSObject", ROOT},
-    [CHOSEN] = {"chosen", "IOService:IORegistryEntry:OSObject", PLATFORM, true},
+    [CHOSEN] = {"chosen", "IOService:IORegistryEntry:OSObject", PLATFORM, true, {
+        CELL("board-id", 0x20),
+        CELL("chip-id", 0xFE00),
+        PADDED("unique-chip-id", 8, "GoldenG"),
+        CELL("security-domain", 1),
+        CELL("production-cert", 1),
+        CELL("certificate-production-status", 1),
+        CELL("certificate-security-mode", 1),
+        CELL("effective-production-status-ap", 1),
+        CELL("effective-security-mode-ap", 1),
+        CELL("development-cert", 0),
+        CELL("debug-enabled", 0),
+        CELL("secure-boot", 1),
+        CELL("chip-epoch", 1),
+        CELL("image4-cert-type", 0),
+        CELL("internal-use-only-unit", 0),
+        CELL("engineering-use-only-unit", 0),
+        CELL("ephemeral-storage", 0),
+        CELL("display-rotation", 0),
+        CELL("display-scale", 2),
+        BYTES("crypto-hash-method", "sha2-384"),
+    }},
+    [PRODUCT] = {"product", "IOPlatformDevice:IOService:IORegistryEntry:OSObject", PLATFORM, true, {
+        BYTES("product-name", "Apple Virtual Machine 1"),
+        BYTES("product-description", "virtual machine for ARM-v8.4 with Apple Silicon extensions"),
+        BYTES("product-soc-name", "Apple M1 (Virtual)"),
+        BYTES("fdr-product-type", "VirtualMac2,1"),
+        BYTES("sub-product-type", "VirtualMac2,1"),
+        BYTES("unique-model", "VMA2MACOSAP"),
+        BYTES("compatible-app-variant", "MacFamily20,1"),
+        BYTES("compatible-device-fallback", "iPad8,6"),
+        BYTES("app-macho-architecture", "arm64"),
+        BYTES("mobiledevice-min-ver", "1827.100.14"),
+        BYTES("partition-style", "macOS"),
+        BYTES("graphics-featureset-class", "APPLE7"),
+        BYTES("graphics-featureset-fallbacks", "APPLE6:APPLE5:APPLE4:APPLE3:APPLE3v1:APPLE2:APPLE1:GLES2,0"),
+        BYTES("artwork-device-idiom", "mac"),
+        BYTES("artwork-display-gamut", "P3"),
+        BYTES("artwork-dynamic-displaymode", "0"),
+        CELL("artwork-device-subtype", 0),
+        CELL("artwork-scale-factor", 2),
+        BYTES("chrome-identifier", "0"),
+        BYTES("framebuffer-identifier", "0"),
+        CELL("device-perf-memory-class", 16),
+        CELL("has-virtualization", 1),
+        CELL("has-applelpm", 0),
+        CELL("has-boot-chime", 0),
+        CELL("has-exclaves", 0),
+        CELL("exclaves-enabled", 0),
+        CELL("builtin-mics", 0),
+        CELL("location-reminders", 0),
+        CELL("assistant", 0),
+        CELL("dictation", 0),
+        CELL("allow-32bit-apps", 1),
+        CELL("allow-hactivation", 1),
+        CELL("single-stage-boot", 1),
+        CELL("dual-iboot-support", 1),
+        CELL("atomic-firmware-update-support", 1),
+        CELL("sandman-support", 0),
+        CELL("dali-mode", 0),
+        CELL("ephemeral-data-mode", 0),
+        CELL("lockdown-certtype", 0),
+        CELL("udid-version", 3),
+        CELL("ui-weather-quality", 100),
+        CELL("RF-exposure-separation-distance", 5),
+    }},
     [OPTIONS] = {"options", "IODTNVRAM:IOService:IORegistryEntry:OSObject", PLATFORM, true},
     [SURFACE] = {"IOSurfaceRoot", "IOSurfaceRoot:IOService:IORegistryEntry:OSObject", RESOURCES},
     [HID] = {"IOHIDSystem", "IOHIDSystem:IOService:IORegistryEntry:OSObject", RESOURCES, false, {DICT("HIDParameters", HID_INPUT)}},
@@ -461,10 +533,6 @@ static u32 map_hid(Call *c)
 
 static u32 hid_call(Call *c, u32 id)
 {
-    if (id == 2821) {
-        put32(c, 0);
-        return 0;
-    }
     enum { MEMORY = 2863, METHOD = 2865, NOTIFY = 2867 };
     if (id == MEMORY) return map_hid(c);
     if (id == METHOD) {
@@ -483,6 +551,10 @@ u32 iokit_call(Call *c, Port *p, u32 id)
     if (p->kind == PORT_IOENTRY) return entry_call(c, (u32)p->object, id);
     if (p->kind == PORT_IOITER) return iterator_call(c, (Iterator *)p->object, id);
     if (id == 2816) return 0;
+    if (id == 2821 && p->kind == PORT_IOCONNECT) {
+        put32(c, 0);
+        return 0;
+    }
     if (id == 2817 && p->kind == PORT_IOCONNECT) {
         put_port(c, node_port((u32)p->object));
         return 0;
