@@ -195,7 +195,37 @@ i32 path_at(i32 dir, const char *path, bool follow, char *real)
 static i64 unix_ns(i64 t) { return t ? (t - 116444736000000000) * 100 : 0; }
 static i64 nt_time(const i64 *ts) { return (ts[0] * 1000000000 + ts[1]) / 100 + 116444736000000000; }
 
+typedef struct {
+    const char *mount, *name, *device;
+    u32 flags, extended, formats, interfaces;
+    u8 uuid;
+} Volume;
+
+static const Volume VOLUMES[] = {
+    {"/" DATA_VOLUME, "Data", "/dev/disk1s5", 0x4909000, 1, 0x19B6EDF, 0x1AF6FC7, 0x15},
+    {"/" PREBOOT, "Preboot", "/dev/disk1s2", 0x4909000, 0, 0x9B6EDF, 0x1AF6FC7, 0x12},
+    {"/", "Macintosh HD", "/dev/disk1s1", 0x480D000, 0, 0x39B6EDF, 0x1AD6FC7, 0x11},
+};
+
+static u32 volume_of(const char *real)
+{
+    enum { DATA, BOOT, SYSTEM };
+    static const char *const data[] = {DATA_VOLUME, "private", "Users", "Applications", "Library", "Volumes", "System/Library/Caches", "System/Library/Assets", "System/Library/AssetsV2", "System/Library/PreinstalledAssets",
+        "System/Library/PreinstalledAssetsV2", "System/Library/CoreServices/CoreTypes.bundle/Contents/Library", "System/Library/Speech", "usr/local", "usr/libexec/cups", "usr/share/snmp", "opt", "cores", "pkg", "AppleInternal"};
+    for (u32 i = 0; i < countof(data); i++) {
+        size_t n = strlen(data[i]);
+        if (!strncmp(real, data[i], n) && (!real[n] || real[n] == '/')) return DATA;
+    }
+    return strncmp(real, PREBOOT, sizeof PREBOOT - 1) ? SYSTEM : BOOT;
+}
+
 static u32 device_of(const char *real) { return DEVICE + !strncmp(real, PREBOOT, sizeof PREBOOT - 1); }
+
+static void direct_path(const char *real, char *out)
+{
+    bool moved = volume_of(real) == 0 && strncmp(real, DATA_VOLUME, sizeof DATA_VOLUME - 1);
+    sprintf(out, moved ? "/" DATA_VOLUME "/%s" : "/%s", real);
+}
 
 i32 stat_handle(HANDLE h, Stat *s)
 {
@@ -223,6 +253,19 @@ i32 stat_handle(HANDLE h, Stat *s)
     return 0;
 }
 
+static const struct {
+    const char *name;
+    u32 minor;
+} DISKS[] = {{"disk0", 0}, {"disk0s2", 2}, {"disk1", 4}, {"disk1s1", 5}, {"disk1s2", 6}, {"disk1s5", 9}};
+
+static u32 disk_index(const char *name)
+{
+    u32 i = 0;
+    name += *name == 'r';
+    while (i < countof(DISKS) && strcmp(name, DISKS[i].name)) i++;
+    return i;
+}
+
 static u32 device_kind(const char *real)
 {
     if (strncmp(real, "dev/", 4)) return ~0u;
@@ -233,6 +276,7 @@ static u32 device_kind(const char *real)
     if (tty_name(real)) return F_TTY;
     if (!strcmp(real, "console")) return F_CONSOLE;
     if (!strcmp(real, "audio")) return F_AUDIO;
+    if (disk_index(real) < countof(DISKS)) return F_DISK;
     return ~0u;
 }
 
@@ -250,6 +294,12 @@ static i32 stat_real(const char *real, Stat *s)
     i32 err;
     u32 kind = device_kind(real);
     if (kind == F_TTY) return tty_stat(real + 4, nullptr, s);
+    if (kind == F_DISK) {
+        bool raw = real[4] == 'r';
+        u32 i = disk_index(real + 4);
+        *s = (Stat){.ino = 600 + i * 2 + raw, .mode = raw ? 0020640 : 0060640, .nlink = 1, .gid = 5, .rdev = 1 << 24 | DISKS[i].minor};
+        return 0;
+    }
     if (kind != ~0u) {
         device_stat(kind, s);
         return 0;
@@ -316,6 +366,8 @@ Ret do_open(i32 dir, const char *path, u32 flags, u32 mode)
     File *f;
     if (kind == F_TTY) {
         if (!(f = tty_open(real + 4, flags, &err))) return fail(err);
+    } else if (kind == F_DISK) {
+        return fail(EBUSY);
     } else if (kind != ~0u) {
         f = file_new(nullptr, kind, flags, real, nullptr);
     } else {
@@ -486,12 +538,14 @@ static u32 put_entry(u64 at, u64 ino, u64 next, const char *name, u32 len, u8 ty
 static bool next_device(File *f, char *name)
 {
     static const char *const fixed[] = {".", "..", "null", "zero", "random", "urandom", "console", "audio", "ptmx", "tty"};
+    enum { FIXED = countof(fixed), PTY_END = FIXED + PTYS, END = PTY_END + 2 * countof(DISKS) };
     u64 i = f->cookie;
-    while (i >= countof(fixed) && i < countof(fixed) + PTYS && !K->ptys[i - countof(fixed)]) i++;
+    while (i >= FIXED && i < PTY_END && !K->ptys[i - FIXED]) i++;
     f->cookie = i;
-    f->dir_end = i == countof(fixed) + PTYS;
-    if (i < countof(fixed)) strcpy(name, fixed[i]);
-    else if (!f->dir_end) snprintf(name, 16, "ttys%03u", (u32)(i - countof(fixed)));
+    f->dir_end = i == END;
+    if (i < FIXED) strcpy(name, fixed[i]);
+    else if (i < PTY_END) snprintf(name, 16, "ttys%03u", (u32)(i - FIXED));
+    else if (i < END) snprintf(name, 16, "%s%s", (i - PTY_END) & 1 ? "r" : "", DISKS[(i - PTY_END) / 2].name);
     return !f->dir_end;
 }
 
@@ -499,7 +553,7 @@ static Ret read_devices(File *f, u64 buf, u64 size)
 {
     u64 n = 0, limit = size >= 1024 ? size - 4 : size;
     for (char name[16]; next_device(f, name) && n + 40 <= limit; f->cookie++)
-        n += put_entry(buf + n, 300 + f->cookie, f->cookie + 1, name, (u32)strlen(name), *name == '.' ? 4 : 2);
+        n += put_entry(buf + n, 300 + f->cookie, f->cookie + 1, name, (u32)strlen(name), *name == '.' ? 4 : *name == 'd' ? 6 : 2);
     if (size >= 1024) *(u32 *)(buf + size - 4) = f->dir_end;
     return ok(n);
 }
@@ -772,7 +826,14 @@ static Ret control(i32 fd, u32 cmd, u64 arg)
     case 4: f->flags = (f->flags & ~(O_NONBLOCK | O_APPEND)) | ((u32)arg & (O_NONBLOCK | O_APPEND)); return ok(0);
     case 7: case 8: case 9: case 10: case 66: case 90: case 91: case 92: case 93: case 94: return file_lock(f, cmd, arg);
     case 42: case 44: case 45: case 48: case 51: case 62: case 64: case 68: case 73: case 74: case 85: case 95: case 99: case 104: return ok(0);
-    case 50: case 102: snprintf((char *)arg, 1024, "/%s", f->path); return ok(0);
+    case 50: snprintf((char *)arg, 1024, "/%s", f->path); return ok(0);
+    case 102: {
+        char direct[1064];
+        direct_path(f->path, direct);
+        if (strlen(direct) >= 1024) return fail(ENOSPC);
+        strcpy((char *)arg, direct);
+        return ok(0);
+    }
     case 59: return ok(0);
     case 61: case 83: case 97: *(u64 *)arg = ((u64 *)arg)[1]; return ok(0);
     case 98: return ok(0);
@@ -838,17 +899,30 @@ static u64 parent_of(const char *real)
     return *real && !stat_real(up, &s) ? s.ino : 1;
 }
 
+u64 disk_free(void)
+{
+    ULARGE_INTEGER avail;
+    wchar_t dir[MAX_PATH];
+    vfs_root(dir);
+    return GetDiskFreeSpaceExW(dir, &avail, nullptr, nullptr) ? min(avail.QuadPart & ~4095ull, DISK_SIZE) : 0;
+}
+
 static u32 pack_attributes(const Stat *s, const char *real, const u32 *list, u32 opts, u8 *tmp)
 {
     if (trace) tracef("  attributes %x %x %x %x %x options %x of %s\n", list[1], list[2], list[3], list[4], list[5], opts, real);
     u32 common = list[1], vol = list[2], dirs = list[3], files = list[4], more = opts & 0x20 ? list[5] : 0, type = s->mode & S_FMT;
-    const char *leaf = strrchr(real, '/'), *volume = "Macintosh HD";
-    char full[1040];
+    const char *leaf = strrchr(real, '/');
+    char full[1040], direct[1064];
     snprintf(full, sizeof full, "/%s", real);
+    const Volume *volume = &VOLUMES[volume_of(real)];
+    u64 mount = 26ull << 32 | (DEVICE + (u32)(volume - VOLUMES));
+    const char *inside = volume->mount[1] && !strncmp(full, volume->mount, strlen(volume->mount)) ? full + strlen(volume->mount) : full;
+    if (!strcmp(inside, "/")) inside = "";
+    direct_path(real, direct);
     struct {
         u8 *at;
         const char *text;
-    } refs[6];
+    } refs[8];
     u32 nrefs = 0;
     bool dir = type == S_DIR, all = opts & 8;
     u8 *p = tmp + 4;
@@ -858,14 +932,14 @@ static u32 pack_attributes(const Stat *s, const char *real, const u32 *list, u32
         u32 got[5] = {common & 0xDFFFFFFF, vol, dir ? dirs : 0, dir ? 0 : files, more};
         memcpy(p, got, 20), p += 20;
     }
-    if (common & 1) REF(*real ? leaf ? leaf + 1 : real : volume);
+    if (common & 1) REF(*real ? leaf ? leaf + 1 : real : volume->name);
     if (common & 2) PUT(u32, s->dev);
-    if (common & 4) PUT(u64, s->dev | 26ull << 32);
-    if (common & 8) PUT(u32, type == S_DIR ? 2 : type == S_LNK ? 5 : type == 0020000 ? 4 : 1);
+    if (common & 4) PUT(u64, volume->formats & 0x1000000 ? s->dev | 26ull << 32 : mount);
+    if (common & 8) PUT(u32, type == S_DIR ? 2 : type == S_LNK ? 5 : type == 0020000 ? 4 : type == 0060000 ? 3 : 1);
     if (common & 0x10) PUT(u32, 24);
     if (common & 0x20) PUT(u64, s->ino);
     if (common & 0x40) PUT(u64, s->ino);
-    u64 parent = common & 0x4000080 ? parent_of(real) : 0;
+    u64 parent = !(common & 0x4000080) ? 0 : *inside ? parent_of(real) : s->ino;
     if (common & 0x80) PUT(u64, parent);
     if (common & 0x100) PUT(u32, 0x7E);
     const i64 t[4] = {s->btime, s->mtime, s->ctime, s->atime};
@@ -895,14 +969,15 @@ static u32 pack_attributes(const Stat *s, const char *real, const u32 *list, u32
     }
     if (common & 0x40000000) PUT(u32, 0);
     if (vol) {
-        static const u64 cap[4] = {0x3FFFFF000A6E07, 0, 0x3FFFFF03FFFFFF, 0};
-        static const u32 sets[10] = {0xFFFFFFFF, 0xFFFFFFFF, 0x3F, 0x3FFF, 0x7FC, 0xFFFFFFFF, 0xFFFFFFFF, 0x3F, 0x3FFF, 0x7FC};
+        const u32 cap[8] = {volume->formats, volume->interfaces, 0, 0, 0x7FFFFFF, 0x1FFFFFF};
+        static const u32 sets[10] = {0xFFFFFFFF, 0x709FFFFF, 7, 0x362F, 0x1FFC, 0x3EFFFEFF, 0x7086FFFD, 7, 0x62F, 0x1FFC};
+        const u8 uuid[16] = {0x3E, 0x1E, 0x5D, 0x0C, 0x27, 0xA3, 0x4B, 0x0E, 0x9C, 0x55, 0x47, 0x6F, 0x6C, 0x64, 0x00, volume->uuid};
         if (vol & 1) PUT(u32, 26);
         if (vol & 2) PUT(u32, 0x4244);
-        if (vol & 4) PUT(u64, 1ull << 40);
-        if (vol & 8) PUT(u64, 1ull << 39);
-        if (vol & 0x10) PUT(u64, 1ull << 39);
-        if (vol & 0x800000) PUT(u64, 1ull << 39);
+        if (vol & 4) PUT(u64, DISK_SIZE);
+        if (vol & 8) PUT(u64, disk_free());
+        if (vol & 0x10) PUT(u64, disk_free());
+        if (vol & 0x800000) PUT(u64, volume == VOLUMES ? DISK_SIZE - disk_free() : 0);
         if (vol & 0x20) PUT(u64, 4096);
         if (vol & 0x40) PUT(u64, 4096);
         if (vol & 0x80) PUT(u32, 1 << 20);
@@ -910,13 +985,13 @@ static u32 pack_attributes(const Stat *s, const char *real, const u32 *list, u32
         if (vol & 0x200) PUT(u32, 900000);
         if (vol & 0x400) PUT(u32, 100000);
         if (vol & 0x800) PUT(u32, ~0u);
-        if (vol & 0x1000) REF("/");
-        if (vol & 0x2000) REF(volume);
-        if (vol & 0x4000) PUT(u32, 0x4800D000);
-        if (vol & 0x8000) REF("/dev/disk1s1");
+        if (vol & 0x1000) REF(volume->mount);
+        if (vol & 0x2000) REF(volume->name);
+        if (vol & 0x4000) PUT(u32, volume->flags);
+        if (vol & 0x8000) REF(volume->device);
         if (vol & 0x10000) PUT(u64, 0);
         if (vol & 0x20000) memcpy(p, cap, 32), p += 32;
-        if (vol & 0x40000) memcpy(p, "GoldenGateVolume", 16), p += 16;
+        if (vol & 0x40000) memcpy(p, uuid, 16), p += 16;
         if (vol & 0x80000) PUT(u32, 0);
         if (vol & 0x10000000) PUT(u64, 0);
         if (vol & 0x20000000) PUT(u64, 0);
@@ -928,7 +1003,7 @@ static u32 pack_attributes(const Stat *s, const char *real, const u32 *list, u32
     if (dir || all) {
         if (dirs & 1) PUT(u32, s->nlink);
         if (dirs & 2) PUT(u32, dir ? entry_count(real) : 0);
-        if (dirs & 4) PUT(u32, !*real);
+        if (dirs & 4) PUT(u32, !*inside);
         if (dirs & 8) PUT(u64, s->alloc);
         if (dirs & 0x10) PUT(u32, 4096);
         if (dirs & 0x20) PUT(u64, s->size);
@@ -944,12 +1019,12 @@ static u32 pack_attributes(const Stat *s, const char *real, const u32 *list, u32
         if (files & 0x1000) PUT(u64, 0);
         if (files & 0x2000) PUT(u64, 0);
     }
-    if (more & 4) REF(*real ? real : ".");
+    if (more & 4) REF(*inside ? inside : "/");
     if (more & 8) PUT(u64, s->alloc);
     if (more & 0x10) PUT(u64, s->ino);
-    if (more & 0x20) REF(full);
-    if (more & 0x40) PUT(u32, s->dev);
-    if (more & 0x80) PUT(u64, s->dev | 26ull << 32);
+    if (more & 0x20) REF(direct);
+    if (more & 0x40) PUT(u32, (u32)mount);
+    if (more & 0x80) PUT(u64, mount);
     if (more & 0x100) PUT(u64, s->ino);
     if (more & 0x200) PUT(u64, 0);
     if (more & 0x400) PUT(u64, 0);
@@ -1021,22 +1096,20 @@ static Ret bulk_attributes(i32 fd, const u32 *list, u64 buf, u64 size, u32 opts)
     return ok(count);
 }
 
-static void put_statfs(u64 to, u32 dev)
+static void put_statfs(u64 to, u32 volume)
 {
-    ULARGE_INTEGER avail, total, free_;
-    wchar_t dir[MAX_PATH];
-    vfs_root(dir);
-    GetDiskFreeSpaceExW(dir, &avail, &total, &free_);
+    u64 space = disk_free() / 4096;
     u8 *b = (u8 *)to;
     memset(b, 0, 2168);
-    u32 head[2] = {4096, 1 << 20}, tail[6] = {dev, 26, 0, 26, dev == DEVICE ? 0x5000 : 0x1000, 1};
-    u64 n[5] = {total.QuadPart / 4096, free_.QuadPart / 4096, avail.QuadPart / 4096, 1ull << 32, 1ull << 32};
+    u32 head[2] = {4096, 1 << 20}, tail[6] = {DEVICE + volume, 26, 0, 26, VOLUMES[volume].flags, 1};
+    u64 n[5] = {DISK_SIZE / 4096, space, space, 1ull << 32, 1ull << 32};
     memcpy(b, head, 8);
     memcpy(b + 8, n, 40);
     memcpy(b + 48, tail, 24);
     strcpy((char *)b + 72, "apfs");
-    strcpy((char *)b + 88, dev == DEVICE ? "/" : "/" PREBOOT);
-    snprintf((char *)b + 1112, 16, "/dev/disk1s%u", dev - DEVICE + 1);
+    strcpy((char *)b + 88, VOLUMES[volume].mount);
+    strcpy((char *)b + 1112, VOLUMES[volume].device);
+    memcpy(b + 2136, &VOLUMES[volume].extended, 4);
 }
 
 static Ret dup_to(i32 from, i32 to)
@@ -1255,15 +1328,17 @@ Ret file_call(u32 n, const u64 *a, bool *known)
     case 344: return read_dir(fd, a[1], a[2], (u64 *)a[3]);
     case 345: case 346: {
         if (n == 346 && !(f = file_get(fd))) return fail(EBADF);
+        char real[1024];
         i32 e = n == 345 ? stat_path(AT_FDCWD, p0, true, &s) : stat_file(f, &s);
+        if (!e && n == 345) e = path_at(AT_FDCWD, p0, true, real);
         if (e) return fail(e);
-        put_statfs(a[1], s.dev);
+        put_statfs(a[1], volume_of(n == 345 ? real : f->path));
         return ok(0);
     }
     case 347: {
-        if (!a[0]) return ok(2);
+        if (!a[0]) return ok(countof(VOLUMES));
         u32 i = 0;
-        for (; i < 2 && a[1] >= 2168 * (i + 1ull); i++) put_statfs(a[0] + i * 2168ull, DEVICE + i);
+        for (; i < countof(VOLUMES) && a[1] >= 2168 * (i + 1ull); i++) put_statfs(a[0] + i * 2168ull, countof(VOLUMES) - 1 - i);
         return ok(i);
     }
     }

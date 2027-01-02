@@ -177,6 +177,8 @@ void setup(const wchar_t *dir)
         if (*d.cFileName != '.') RemoveDirectoryW(path);
     } while (FindNextFileW(h, &d));
     FindClose(h);
+    swprintf(path, countof(path), L"%ls\\System\\Volumes\\Data", root);
+    CreateDirectoryW(path, nullptr);
     add_network(root);
     add_audio(root);
     add_setup(root);

@@ -60,6 +60,7 @@ extern bool trace;
 extern u64 cache_base;
 extern char exec_path[1024];
 void tracef(const char *fmt, ...);
+#define DATA_VOLUME "System/Volumes/Data"
 i32 vfs_real(const char *path, bool follow, char *out, size_t cap);
 u64 vfs_inode(u64 id);
 i32 vfs_mapped(HANDLE process, u64 at, char *out, u32 cap);
@@ -69,6 +70,8 @@ i32 vfs_readlink(const char *path, char *out, u32 cap);
 void vfs_forget(const char *real);
 void vfs_forget_all(void);
 void vfs_root(wchar_t out[MAX_PATH]);
+enum : u64 { DISK_SIZE = 1ull << 40 };
+u64 disk_free(void);
 HANDLE vfs_handle(void);
 i32 to_wide(const char *s, u32 n, wchar_t *out, u32 cap);
 u32 from_wide(const wchar_t *s, u32 n, char *out, u32 cap);

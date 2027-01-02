@@ -4,7 +4,7 @@ enum { NOT_FOUND = (i32)0xE00002F0, NO_DEVICE = (i32)0xE00002C0, BAD_ARGUMENT = 
 enum : u32 { DICTIONARY = 1, ARRAY, SET, NUMBER, SYMBOL = 8, CHARS, DATA, FLAG, END = 0x80000000 };
 enum { RECURSIVE = 1, PARENTS = 2 };
 #define ENTRY 0x100000100
-enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, DISK, SYSTEM_VOLUME, BOOT_VOLUME, POINTER, KEYBOARD, KEYSTORE, NODES };
+enum { ROOT, PLATFORM, POWER, RESOURCES, CHOSEN, PRODUCT, OPTIONS, SURFACE, HID, DRIVE, WHOLE, PARTITIONS, STORE, SCHEME, DISK, CONTAINER, SYSTEM_VOLUME, BOOT_VOLUME, USER_VOLUME, POINTER, KEYBOARD, KEYSTORE, LIFS, NODES };
 
 typedef struct Property {
     const char *name;
@@ -39,11 +39,17 @@ static const Property ICON[] = {STR("CFBundleIdentifier", "com.apple.iokit.IOSto
     WORD("PrimaryUsagePage", page), WORD("PrimaryUsage", usage), STR("Transport", "USB"), STR("Product", product), WORD("VendorID", 1452), WORD("ProductID", 591), \
     WORD("LocationID", usage), WORD("QueueSize", 16384)
 
-#define VOLUME(number, minor, whole, id) { \
-    STR("BSD Name", "disk1" number), WORD("BSD Major", 1), WORD("BSD Minor", minor), WORD("BSD Unit", 1), STR("UUID", id), \
-    {"Whole", FLAG, whole}, {"Leaf", FLAG, !whole}, {"Open", FLAG, 1}, {"Writable", FLAG, 1}, {"Ejectable", FLAG, 0}, {"Removable", FLAG, 0}, \
-    LONG("Size", 1ull << 40), LONG("Preferred Block Size", 4096), STR("Content", "41504653-0000-11AA-AA11-00306543ECAC"), \
-}
+#define MEDIA(unit, number, minor, whole, id, content) \
+    STR("BSD Name", "disk" #unit number), WORD("BSD Major", 1), WORD("BSD Minor", minor), WORD("BSD Unit", unit), STR("UUID", id), \
+    {"Whole", FLAG, whole}, {"Open", FLAG, 1}, {"Writable", FLAG, 1}, {"Ejectable", FLAG, 0}, {"Removable", FLAG, 0}, \
+    LONG("Size", DISK_SIZE), LONG("Preferred Block Size", 4096), LONG("Logical Block Size", 4096), LONG("Physical Block Size", 4096), STR("Content", content), STR("Content Hint", content)
+
+#define GROUP "3E1E5D0C-27A3-4B0E-9C55-476F6C640015"
+#define VOLUME(title, number, minor, id, role, value, group) {title, "AppleAPFSVolume:IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", CONTAINER, false, { \
+    {"Leaf", FLAG, 1}, MEDIA(1, "s" number, minor, 0, id, "41504653-0000-11AA-AA11-00306543ECAC"), STR("FullName", title), STR("Status", "Online"), STR("Sealed", "No"), \
+    {"CaseSensitive", FLAG, 0}, {"EnhancedAPFS", FLAG, 0}, {"autodiskmount", FLAG, 0}, STR("VolGroupUUID", group), STR("VolGroupMntFromName", "/dev/disk1s" number), \
+    WORD("RoleValue", value), {"Role", ARRAY, 1, .item = &(const Property)STR(nullptr, role)}, \
+}}
 
 static const struct {
     const char *name, *classes;
@@ -140,15 +146,31 @@ static const struct {
     [SURFACE] = {"IOSurfaceRoot", "IOSurfaceRoot:IOService:IORegistryEntry:OSObject", RESOURCES},
     [HID] = {"IOHIDSystem", "IOHIDSystem:IOService:IORegistryEntry:OSObject", RESOURCES, false, {DICT("HIDParameters", HID_INPUT)}},
     [DRIVE] = {"GoldenGateDisk", "IOBlockStorageDevice:IOService:IORegistryEntry:OSObject", PLATFORM, false, {DICT("Protocol Characteristics", INTERCONNECT), DICT("IOMediaIcon", ICON)}},
-    [DISK] = {"AppleAPFSMedia", "AppleAPFSMedia:IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", DRIVE, false, VOLUME("", 4, 1, "3E1E5D0C-27A3-4B0E-9C55-476F6C640001")},
-    [SYSTEM_VOLUME] = {"Macintosh HD", "AppleAPFSVolume:IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", DISK, false, VOLUME("s1", 5, 0, "3E1E5D0C-27A3-4B0E-9C55-476F6C640011")},
-    [BOOT_VOLUME] = {"Preboot", "AppleAPFSVolume:IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", DISK, false, VOLUME("s2", 6, 0, "3E1E5D0C-27A3-4B0E-9C55-476F6C640012")},
+    [WHOLE] = {"GoldenGate Media", "IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", DRIVE, false, {{"Leaf", FLAG, 0}, MEDIA(0, "", 0, 1, "3E1E5D0C-27A3-4B0E-9C55-476F6C640000", "GUID_partition_scheme"), DICT("IOMediaIcon", ICON)}},
+    [PARTITIONS] = {"IOGUIDPartitionScheme", "IOGUIDPartitionScheme:IOPartitionScheme:IOStorage:IOService:IORegistryEntry:OSObject", WHOLE, false, {
+        STR("IOClass", "IOGUIDPartitionScheme"), STR("IOProviderClass", "IOMedia"), STR("Content Mask", "GUID_partition_scheme"), STR("UUID", "3E1E5D0C-27A3-4B0E-9C55-476F6C640000"),
+    }},
+    [STORE] = {"Container", "IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", PARTITIONS, false, {
+        {"Leaf", FLAG, 0}, MEDIA(0, "s2", 2, 0, "3E1E5D0C-27A3-4B0E-9C55-476F6C640002", "7C3457EF-0000-11AA-AA11-00306543ECAC"), WORD("Partition ID", 2), LONG("GPT Attributes", 0),
+    }},
+    [SCHEME] = {"AppleAPFSContainerScheme", "AppleAPFSContainerScheme:IOStorage:IOService:IORegistryEntry:OSObject", STORE, false, {
+        STR("IOClass", "AppleAPFSContainerScheme"), STR("IOProviderClass", "IOMedia"), {"APFSComposited", FLAG, 0},
+    }},
+    [DISK] = {"AppleAPFSMedia", "AppleAPFSMedia:IOMedia:IOStorage:IOService:IORegistryEntry:OSObject", SCHEME, false, {{"Leaf", FLAG, 0}, MEDIA(1, "", 4, 1, "3E1E5D0C-27A3-4B0E-9C55-476F6C640001", "EF57347C-0000-11AA-AA11-00306543ECAC")}},
+    [CONTAINER] = {"AppleAPFSContainer", "AppleAPFSContainer:IOPartitionScheme:IOStorage:IOService:IORegistryEntry:OSObject", DISK, false, {
+        STR("IOClass", "AppleAPFSContainer"), STR("IOProviderClass", "IOMedia"), STR("UUID", "3E1E5D0C-27A3-4B0E-9C55-476F6C640001"), STR("Status", "Online"),
+        LONG("Logical Block Size", 4096), LONG("ContainerBlockSize", 4096), STR("IOUserClientClass", "AppleAPFSUserClient"), {"IOAPFSPreBootDevice", ARRAY, 1, .item = &(const Property)STR(nullptr, "Preboot@2")},
+    }},
+    [SYSTEM_VOLUME] = VOLUME("Macintosh HD", "1", 5, "3E1E5D0C-27A3-4B0E-9C55-476F6C640011", "System", 1, GROUP),
+    [BOOT_VOLUME] = VOLUME("Preboot", "2", 6, "3E1E5D0C-27A3-4B0E-9C55-476F6C640012", "Preboot", 16, "00000000-0000-0000-0000-000000000000"),
+    [USER_VOLUME] = VOLUME("Data", "5", 9, GROUP, "Data", 64, GROUP),
     [POINTER] = {"GoldenGatePointer", "IOHIDEventDriver:IOHIDEventService:IOService:IORegistryEntry:OSObject", PLATFORM, false, {
         HID_SERVICE(1, 2, "GoldenGate Pointer"),
         STR("HIDPointerAccelerationType", "HIDMouseAcceleration"), STR("HIDScrollAccelerationType", "HIDMouseScrollAcceleration"), LONG("HIDPointerResolution", 400 << 16), LONG("HIDScrollResolution", 9 << 16),
     }},
     [KEYBOARD] = {"GoldenGateKeyboard", "IOHIDEventDriver:IOHIDEventService:IOService:IORegistryEntry:OSObject", PLATFORM, false, {HID_SERVICE(1, 6, "GoldenGate Keyboard")}},
     [KEYSTORE] = {"AppleKeyStore", "AppleKeyStore:IOService:IORegistryEntry:OSObject", RESOURCES},
+    [LIFS] = {"com_apple_filesystems_lifs", "com_apple_filesystems_lifs:IOService:IORegistryEntry:OSObject", RESOURCES, false, {STR("IOUserClientClass", "AppleLIFSUserClient")}},
 };
 static_assert(NODES <= countof(K->io_node));
 
@@ -544,6 +566,77 @@ static u32 hid_call(Call *c, u32 id)
     return id == NOTIFY ? 0 : MIG_BAD_ID;
 }
 
+static const struct {
+    const char *name;
+    u32 role;
+} SLICES[] = {{"disk1s1", 1}, {"disk1s2", 16}, {}, {}, {"disk1s5", 64}};
+
+static u32 container(void *, u32 id, const u64 *, u32, const u8 *in, u64 n, u8 *out, u64 *room, u64 *, u32 *nresult)
+{
+    enum { SPACE = 6, VOLUME_SPACE, UNLOCK_RECORD = 13, UNLOCK_RECORDS = 55, NO_ENTRY = 0xC002 };
+    u32 slice = n >= 4 ? rd32(in) : 0;
+    u64 want = *room, space = disk_free();
+    *room = *nresult = 0;
+    if (id == SPACE) {
+        if (want < 48) return BAD_ARGUMENT;
+        memset(out, 0, *room = want);
+        memcpy(out + 8, &(u64){4096}, 8);
+        memcpy(out + 32, (u64[]){DISK_SIZE / 4096, space / 4096}, 16);
+        return 0;
+    }
+    if (id != VOLUME_SPACE && id != UNLOCK_RECORD && id != UNLOCK_RECORDS) {
+        tracef("container method %u\n", id);
+        return UNSUPPORTED;
+    }
+    if (slice >= countof(SLICES) || !SLICES[slice].name) return NO_DEVICE;
+    if (id == UNLOCK_RECORD) return NO_ENTRY;
+    u64 answer[2] = {id == VOLUME_SPACE ? DISK_SIZE : 0, slice == 4 ? DISK_SIZE - space : 0};
+    *room = id == VOLUME_SPACE ? 16 : 8;
+    if (want < *room) return BAD_ARGUMENT;
+    memcpy(out, answer, *room);
+    return 0;
+}
+
+static u32 container_info(Call *c)
+{
+    enum { ALL = 8, ONE = 65 };
+    u32 id = arg32(c, 0), at = 8 + arg32(c, 4) * 8, slice = arg32(c, at) == 4 ? arg32(c, at + 4) : 0;
+    u64 space = disk_free();
+    char text[4096];
+    u32 n = 0;
+    if (id != ALL && id != ONE) {
+        tracef("container query %u\n", id);
+        return UNSUPPORTED;
+    }
+    if (id == ONE && (slice >= countof(SLICES) || !SLICES[slice].name)) return NO_DEVICE;
+#define KEY(name, value) n += (u32)snprintf(text + n, sizeof text - n, "<key>%s</key><integer size=\"64\">%llu</integer>", name, (u64)(value))
+    n = (u32)sprintf(text, "<dict>");
+    if (id == ALL) {
+        n += (u32)sprintf(text + n, "<key>disk1</key><dict>");
+        KEY("blksize", 4096), KEY("size", DISK_SIZE), KEY("free", space), KEY("used", DISK_SIZE - space), KEY("reserve", 0), KEY("Max volume count", 100), KEY("Volume count", 3);
+        n += (u32)sprintf(text + n, "</dict>");
+    }
+    for (u32 i = 0; i < countof(SLICES); i++) {
+        if (!SLICES[i].name || (id == ONE && i != slice)) continue;
+        if (id == ALL) n += (u32)sprintf(text + n, "<key>%s</key><dict>", SLICES[i].name);
+        KEY("Role", SLICES[i].role), KEY("fs_size", DISK_SIZE), KEY("fs_free", space), KEY("fs_used", i == 4 ? DISK_SIZE - space : 0), KEY("fs_quota", 0), KEY("fs_reserve", 0);
+        if (id == ALL) n += (u32)sprintf(text + n, "</dict>");
+    }
+#undef KEY
+    n += (u32)sprintf(text + n, "</dict>") + 1;
+    put32(c, 0), put32(c, 0);
+    return reply(c, (u8 *)text, (u8 *)text + n, 0, 0, false);
+}
+
+static u32 lifs(void *, u32 id, const u64 *, u32, const u8 *, u64, u8 *, u64 *room, u64 *, u32 *nresult)
+{
+    enum { SET_DOMAIN = 1 };
+    *room = *nresult = 0;
+    if (id == SET_DOMAIN) return 0;
+    tracef("lifs method %u\n", id);
+    return UNSUPPORTED;
+}
+
 void iterator_free(Port *p) { kfree((void *)p->object, sizeof(Iterator)); }
 
 u32 iokit_call(Call *c, Port *p, u32 id)
@@ -564,6 +657,8 @@ u32 iokit_call(Call *c, Port *p, u32 id)
     if (p->kind == PORT_IOCONNECT && (p->object == POINTER || p->object == KEYBOARD)) return hid_device(c, (u32)p->object - POINTER, id);
     if (id == 2865 && p->kind == PORT_SURFACES) return surface_call(c, p);
     if (id == 2865 && p->kind == PORT_IOCONNECT && p->object == KEYSTORE) return method_call(c, key_store, nullptr);
+    if (p->kind == PORT_IOCONNECT && p->object == CONTAINER && (id == 2865 || id == 2872)) return id == 2865 ? method_call(c, container, nullptr) : container_info(c);
+    if (p->kind == PORT_IOCONNECT && p->object == LIFS && (id == 2865 || id == 2867)) return id == 2865 ? method_call(c, lifs, nullptr) : 0;
     if (id == 2865) tracef("[%u] IOKit %s method %u\n", task->pid, NODE[p->object].name, arg32(c, 0));
     return id == 2865 ? UNSUPPORTED : MIG_BAD_ID;
 }

@@ -208,7 +208,7 @@ typedef struct {
     struct Ring *audio;
     bool stopping;
     char watch[256];
-    Port *host, *host_priv, *clock[2], *host_special[40], *io_main, *io_node[16];
+    Port *host, *host_priv, *clock[2], *host_special[40], *io_main, *io_node[32];
     struct Memory *hid_memory;
     struct {
         Port *port;

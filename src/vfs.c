@@ -221,6 +221,11 @@ i32 vfs_real(const char *path, bool follow, char *out, size_t cap)
         n += len;
         char *after = e;
         while (*after == '/') after++;
+        if (*after && n == sizeof DATA_VOLUME - 1 && !memcmp(out, DATA_VOLUME, n)) {
+            n = 0;
+            p = after;
+            continue;
+        }
         const char *t = *after || follow ? link_target(out, n) : nullptr;
         p = e;
         if (!t) continue;
