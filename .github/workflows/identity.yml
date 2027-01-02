@@ -1,0 +1,27 @@
+name: Mac identity
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  identity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - run: |
+          mkdir out
+          sw_vers > out/version.txt
+          sysctl -a > out/sysctl.txt 2>/dev/null
+          sysctl hw.model hw.target hw.product hw.osenvironment kern.hv_vmm_present kern.bootargs kern.version hw.cputype hw.cpusubtype hw.cpufamily hw.perflevel0.name hw.nperflevels > out/keys.txt 2>&1 || true
+          ioreg -l -w0 -p IODeviceTree > out/tree.txt
+          ioreg -l -w0 > out/service.txt
+          ioreg -a -l -w0 -p IODeviceTree > out/tree.plist
+          nvram -p | cut -c1-200 > out/nvram.txt || true
+          cat out/version.txt out/keys.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: identity-${{ matrix.os }}
+          path: out
