@@ -8,8 +8,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: |
-          clang -fobjc-arc -framework Foundation -framework IOKit -framework CoreBluetooth -o bluetooth tests/bluetooth.m
-          sudo ./bluetooth 2>&1 || true
-          ps ax | grep -i "[b]luetooth"
-          sudo killall bluetoothd; sleep 20
+          clang -std=gnu23 -fobjc-arc -framework Foundation -framework IOKit -framework CoreBluetooth -o bluetooth tests/bluetooth.m
+          sudo ./bluetooth 2>&1 || echo "exit $?"
+          ps ax | grep -i "[b]luetooth" || true
+          sudo killall bluetoothd || true; sleep 20
           sudo log show --last 1m --info --debug --predicate 'process == "bluetoothd"' --style compact | cut -c1-260 | head -400
