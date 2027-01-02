@@ -9,6 +9,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           clang -std=c23 -Wall -o volumes tests/volumes.c && ./volumes
+          osascript -l JavaScript tests/urls.js
           mount
           ioreg -i -w0 | grep -o "+-o .*<class [^,]*" | grep "APFS\|IOMedia" | sort -u
           ls -la /System/Volumes /System/Volumes/Data
