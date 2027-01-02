@@ -428,7 +428,7 @@ static Ret address_wait(u32 op, u64 at, u64 value, u64 deadline)
 {
     bool wide = (op & 0xFF) >= 4;
     const void *chan = channel_of(op, at);
-    vm_touch((void *)at, 8);
+    (void)*(volatile u32 *)at;
     lock();
     i32 err = 0;
     if (wide ? *(volatile u64 *)at == value : *(volatile u32 *)at == (u32)value) err = sleep_on(chan, deadline);

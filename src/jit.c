@@ -1761,11 +1761,39 @@ static bool fp_cond_compare(u32 i)
     return true;
 }
 
+static bool fp_fixed(u32 i)
+{
+    u32 rd = i & 31, rn = i >> 5 & 31, dbl = i >> 22 & 3, pf = dbl ? 3 : 2, k = i >> 16 & 31, frac = 64 - (i >> 10 & 63);
+    bool w = i >> 31, uns = k & 1, out = k >= 24;
+    if (dbl > 1 || (uns && w) || (!out && (k & 30) != 2) || (out && k > 25) || (out && rd == 31)) return false;
+    u64 by = out ? frac : -(u64)frac;
+    imm(RAX, dbl ? (1023 + by) << 52 : (127 + by) << 23 & 0xFFFFFFFF);
+    vex(1, 1, dbl, 0, 0x6E, 1, 0, R(RAX));
+    if (out) {
+        v_op(pf, 1, 0x59, 0, vr(rn, 0), R(1));
+        vex(pf, 1, w || uns, 0, 0x2C, RAX, 0, R(0));
+        if (uns) {
+            mov(false, RDX, R(RAX));
+            alu(CMP, true, RDX, R(RAX));
+            slow_when(CC_NE);
+        }
+        fin(rd, RAX);
+        return true;
+    }
+    M s = gm(rn, RAX);
+    if (uns) mov(false, RAX, s), s = R(RAX);
+    v_zero(0);
+    vex(pf, 1, w || uns, 0, 0x2A, 0, 0, s);
+    v_op(pf, 1, 0x59, 0, 0, R(1));
+    vfin_s(rd, 0, dbl, true);
+    return true;
+}
+
 static bool fp_scalar(u32 i)
 {
     u32 rd = i & 31, rn = i >> 5 & 31, rm = i >> 16 & 31, dbl = i >> 22 & 3, lo = i >> 10 & 3, pf = dbl ? 3 : 2;
     bool w = i >> 31;
-    if (!(i >> 21 & 1)) return false;
+    if (!(i >> 21 & 1)) return fp_fixed(i);
     if (!(i >> 10 & 63)) {
         u32 k = i >> 16 & 31;
         if (w && dbl == 2 && k >= 14 && k <= 15) {
@@ -2560,6 +2588,13 @@ static bool system_op(u32 i)
             e8(0xF0);
             alu_i(OR, false, AT(RSP, 0), 0);
         }
+        return true;
+    }
+    if ((i & 0xFFFFFFE0) == 0xD50B7420 && rt != 31) {
+        lea(true, RAX, untag(rt, AT(g(rt, RAX, true), 0)));
+        alu_i(AND, true, R(RAX), -64);
+        v_zero(0);
+        for (u32 k = 0; k < 64; k += 16) v_op(1, 1, 0x7F, 0, 0, AT(RAX, k));
         return true;
     }
     u32 reg = i >> 5 & 0x7FFF;

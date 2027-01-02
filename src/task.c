@@ -967,12 +967,15 @@ void stop_main(const wchar_t *dir)
 {
     vfs_init(dir);
     kernel_open();
-    HANDLE p = K->server ? OpenProcess(SYNCHRONIZE, FALSE, K->server) : nullptr;
+    HANDLE p = K->server ? OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, K->server) : nullptr;
     lock();
     K->stopping = true;
     wake_all(&K->server);
     unlock();
-    if (p) WaitForSingleObject(p, 5000);
+    if (p && WaitForSingleObject(p, 30000) == WAIT_TIMEOUT) {
+        TerminateProcess(p, 1);
+        WaitForSingleObject(p, INFINITE);
+    }
     lock();
     K->stopping = false;
     K->magic = 0;

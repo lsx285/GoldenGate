@@ -7,6 +7,7 @@ enum {
     VM_FIXED = 1, VM_SHARED = 2, VM_OVERWRITE = 4, VM_ALIGN = 8,
 };
 #define ARENA_LO 0x100000000ull
+#define CACHE_LO 0x180000000ull
 #define ARENA_ANY 0x380000000ull
 #define ARENA_HI 0x1000000000ull
 #define GUEST_HI 0x700000000000ull
@@ -19,7 +20,7 @@ typedef struct {
     u64 start, end, off;
     HANDLE section;
     u8 prot, max_prot, kind, tag;
-    bool absent;
+    bool absent, written;
 } Region;
 
 enum { R_ANON, R_LAZY, R_FILE, R_SHARED };

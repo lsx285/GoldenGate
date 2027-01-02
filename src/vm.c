@@ -198,12 +198,14 @@ static void unmap_locked(u64 a, u64 e)
     }
 }
 
+static u64 past_cache(u64 at, u64 size) { return at < ARENA_ANY && at + size > CACHE_LO ? ARENA_ANY : at; }
+
 static u64 find_free(u64 lo, u64 hi, u64 size, u64 mask)
 {
-    u64 at = (lo + mask) & ~mask;
-    for (u32 i = find(lo); i < count && regions[i].start < hi; i++) {
+    u64 at = past_cache((lo + mask) & ~mask, size);
+    for (u32 i = find(at); i < count && regions[i].start < hi; i++) {
         if (regions[i].start > at && regions[i].start - at >= size) return at;
-        at = max(at, (regions[i].end + mask) & ~mask);
+        at = past_cache(max(at, (regions[i].end + mask) & ~mask), size);
     }
     return at < hi && hi - at >= size ? at : 0;
 }
@@ -246,7 +248,7 @@ u64 vm_map(u64 at, u64 size, u32 prot, u32 flags, HANDLE section, u64 off, u64 l
         if (ok && flags & VM_OVERWRITE) unmap_locked(at, at + size);
         ok = ok && range_free(at, at + size);
         if (!ok) at = 0;
-    } else if (!ok || !range_free(at, at + size)) {
+    } else if (!ok || past_cache(at, size) != at || !range_free(at, at + size)) {
         at = ok ? find_free(at, zone_of(at)[1], size, mask) : 0;
         if (!at && size <= 4ull << 30) at = find_free(ARENA_ANY, ARENA_HI, size, mask);
         for (u32 i = 1; !at && i < countof(zones); i++) at = find_free(zones[i][0], zones[i][1], size, mask);
@@ -370,6 +372,7 @@ bool vm_fault(u64 at, bool write)
             ok = VirtualAlloc((void *)a, e - a, MEM_COMMIT, win_prot(regions[i].prot, R_LAZY));
         } else if (write && regions[i].kind == R_FILE && m.Protect == PAGE_READONLY) {
             DWORD old;
+            regions[i].written = true;
             ok = VirtualProtect((void *)a, e - a, PAGE_WRITECOPY, &old);
         } else {
             ok = m.State == MEM_COMMIT && m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | (write ? 0 : PAGE_READONLY));
@@ -431,7 +434,8 @@ bool vm_write(u64 at, const void *from, u64 size)
         u32 i = find(a);
         if (i == count || regions[i].start > a) break;
         present(i);
-        const Region *r = &regions[i];
+        Region *r = &regions[i];
+        r->written = true;
         DWORD old;
         to = min(e, r->end);
         if (!VirtualProtect((void *)a, to - a, r->kind == R_FILE ? PAGE_WRITECOPY : PAGE_READWRITE, &old)) break;
@@ -551,16 +555,18 @@ static void copy_region(const Region *r, HANDLE from)
     u64 size = r->end - r->start;
     DWORD old;
     if (r->kind == R_FILE) {
-        if (r->prot & PROT_X || r->absent) return;
-        present(find(r->start));
+        if (r->prot & PROT_X || !r->written) return;
+        u32 k = find(r->start);
+        present(k);
+        regions[k].written = true;
         u64 n = size / 4096;
         PSAPI_WORKING_SET_EX_INFORMATION *ws = malloc(n * sizeof *ws);
         for (u64 i = 0; i < n; i++) ws[i].VirtualAddress = (void *)(r->start + i * 4096);
         K32QueryWorkingSetEx(from, ws, (DWORD)(n * sizeof *ws));
         for (u64 i = 0, j; i < n; i = j) {
             j = i + 1;
-            if (!ws[i].VirtualAttributes.Valid || ws[i].VirtualAttributes.Shared) continue;
-            while (j < n && ws[j].VirtualAttributes.Valid && !ws[j].VirtualAttributes.Shared) j++;
+            if (ws[i].VirtualAttributes.Shared) continue;
+            while (j < n && !ws[j].VirtualAttributes.Shared) j++;
             u64 a = r->start + i * 4096, e = r->start + j * 4096;
             VirtualProtect((void *)a, e - a, PAGE_WRITECOPY, &old);
             copy_pages(a, e, from, false);

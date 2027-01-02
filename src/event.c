@@ -5,7 +5,7 @@ enum {
     ADD = 1, REMOVE = 2, ENABLE = 4, DISABLE = 8, ONESHOT = 0x10, CLEAR = 0x20, RECEIPT = 0x40, DISPATCH = 0x80, SPECIFIC = 0x100, VANISHED = 0x200,
     FAILED = 0x4000, END = 0x8000,
     IMMEDIATE = 1, ERROR_EVENTS = 2, STACK_DATA = 8, WORKQ = 0x20, LOOP = 0x400, MUST_EXIST = 0x20000, MUST_NOT_EXIST = 0x40000,
-    WL_REQUEST = 1, WL_WAIT = 4, WL_WAKE = 8, WL_IPC = 0x80000000, WL_COMMANDS = 0x8000000F, WL_END = 0x20, WL_DISCOVER = 0x80, WL_IGNORE = 0x100,
+    WL_REQUEST = 1, WL_WAIT = 4, WL_WAKE = 8, WL_IPC = 0x80000000, WL_COMMANDS = 0x8000000F, WL_END = 0x20, WL_DISCOVER = 0x80, WL_IGNORE = 0x100, WL_HINT = 0x200,
 };
 
 typedef struct {
@@ -326,6 +326,10 @@ static i32 change(Kq *q, Event *e, bool *skip)
     Note *n = find_note(q, e);
     i32 err = 0;
     *skip = false;
+    if (e->filter == WORKLOOP && e->fflags & WL_HINT) {
+        err = loop_state(q, e);
+        return e->fflags & WL_IGNORE && err == ESTALE ? 0 : err;
+    }
     if (!n && !(e->flags & ADD)) {
         if (e->filter == WORKLOOP) {
             err = loop_state(q, e);
